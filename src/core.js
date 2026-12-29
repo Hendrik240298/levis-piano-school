@@ -282,12 +282,14 @@ const Piano = (() => {
       const target = this.steps[this.position];
       if (!target) return null;
       const played = new Set(this.fresh.values());
-      if ([...played].some(pitch => !target.pitches.includes(pitch))) return 'wrong';
       if (!played.size) return 'waiting';
+      // Extra keys are tolerated: a step is complete once every expected tone has been attacked.
+      if (![...played].some(pitch => target.pitches.includes(pitch))) return 'wrong';
       // Changing chords may share held notes; an identical repeat still needs a fresh attack on every tone.
       const repeat = target.pitches.length === this.previous.size && target.pitches.every(pitch => this.previous.has(pitch));
-      if (!repeat) for (const pitch of this.heldAccepted()) played.add(pitch);
-      if (!target.pitches.every(pitch => played.has(pitch))) return 'waiting';
+      const accepted = new Set(played);
+      if (!repeat) for (const pitch of this.heldAccepted()) accepted.add(pitch);
+      if (!target.pitches.every(pitch => accepted.has(pitch))) return 'waiting';
       if (!accept) {
         if (this.hasLegatoOverlap()) this.queued = this.position;
         return 'early';

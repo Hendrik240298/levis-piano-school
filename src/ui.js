@@ -265,7 +265,7 @@
       showCursor(bar, tick, !picking && !!(guided || finished || travel || panning));
       paintCue(notes, visible ? step : null);
       hint = finished ? 'Geschafft. Du bist am Ende.' : travel && !step ? 'Der Zeiger läuft bis zur letzten Note.' : !guided ? 'Hier gibt es keine Spielstelle für den gewählten Bereich.'
-        : feedback === 'wrong' ? 'Lass die falsche Taste los und versuch’s noch mal.'
+        : feedback === 'wrong' ? 'Diese Taste gehört nicht dazu. Spiel die markierte Note – Extratasten stören nicht.'
         : feedback === 'early' ? (travel ? 'Zu früh. Warte, bis der Zeiger da ist.' : 'Jetzt: Schlag die markierten Tasten noch einmal an.')
         : travel ? (pace === 'free' ? 'Du kannst auch vor dem Zeiger spielen.' : 'Spiel, wenn der Zeiger die Markierung erreicht.')
         : step.pitches.length > 1 ? 'Jetzt: Spiel die markierten Noten gleichzeitig.' : 'Jetzt: Spiel die markierte Note.';

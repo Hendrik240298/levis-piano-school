@@ -32,7 +32,7 @@
   <header class="top">
     <div class="brand">
       <svg viewBox="0 0 34 34" aria-hidden="true"><rect x=".5" y=".5" width="33" height="33" rx="8" fill="none" stroke="currentColor"/><path d="M10 10v14m7-14v14m7-14v14M13.5 10v8m7-8v8" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></svg>
-      <span>Levi's Piano School</span><small>v1.0</small>
+      <span>Levi's Piano School</span><small>v1.0.1</small>
     </div>
     <button class="midi" id="midi" type="button"><span class="dot" aria-hidden="true"></span><span id="midi-label">MIDI verbinden</span></button>
   </header>
@@ -420,12 +420,14 @@ const Piano = (() => {
       const target = this.steps[this.position];
       if (!target) return null;
       const played = new Set(this.fresh.values());
-      if ([...played].some(pitch => !target.pitches.includes(pitch))) return 'wrong';
       if (!played.size) return 'waiting';
+      // Extra keys are tolerated: a step is complete once every expected tone has been attacked.
+      if (![...played].some(pitch => target.pitches.includes(pitch))) return 'wrong';
       // Changing chords may share held notes; an identical repeat still needs a fresh attack on every tone.
       const repeat = target.pitches.length === this.previous.size && target.pitches.every(pitch => this.previous.has(pitch));
-      if (!repeat) for (const pitch of this.heldAccepted()) played.add(pitch);
-      if (!target.pitches.every(pitch => played.has(pitch))) return 'waiting';
+      const accepted = new Set(played);
+      if (!repeat) for (const pitch of this.heldAccepted()) accepted.add(pitch);
+      if (!target.pitches.every(pitch => accepted.has(pitch))) return 'waiting';
       if (!accept) {
         if (this.hasLegatoOverlap()) this.queued = this.position;
         return 'early';
@@ -1023,7 +1025,7 @@ const Engraver = (() => {
       showCursor(bar, tick, !picking && !!(guided || finished || travel || panning));
       paintCue(notes, visible ? step : null);
       hint = finished ? 'Geschafft. Du bist am Ende.' : travel && !step ? 'Der Zeiger läuft bis zur letzten Note.' : !guided ? 'Hier gibt es keine Spielstelle für den gewählten Bereich.'
-        : feedback === 'wrong' ? 'Lass die falsche Taste los und versuch’s noch mal.'
+        : feedback === 'wrong' ? 'Diese Taste gehört nicht dazu. Spiel die markierte Note – Extratasten stören nicht.'
         : feedback === 'early' ? (travel ? 'Zu früh. Warte, bis der Zeiger da ist.' : 'Jetzt: Schlag die markierten Tasten noch einmal an.')
         : travel ? (pace === 'free' ? 'Du kannst auch vor dem Zeiger spielen.' : 'Spiel, wenn der Zeiger die Markierung erreicht.')
         : step.pitches.length > 1 ? 'Jetzt: Spiel die markierten Noten gleichzeitig.' : 'Jetzt: Spiel die markierte Note.';

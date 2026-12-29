@@ -43,20 +43,31 @@ test('groups nearby onsets, separates hands, and filters practice steps', () => 
   assert.deepEqual(json(p.stepsFor(score, 'left').map(step => [...step.pitches])), [[48]]);
   assert.deepEqual(json(p.stepsFor(score, 'right').map(step => [...step.pitches])), [[60, 64]]);
 });
-test('waits for held chord notes; wrong keys and note-off never advance', () => {
+test('waits for held chord notes and ignores extra keys once the chord is complete', () => {
   const p = lib();
   const session = new p.Practice([{ pitches: [60, 64] }, { pitches: [60] }]);
   assert.equal(session.message([0x90, 61, 90], 'A'), 'wrong');
-  assert.equal(session.message([0x90, 60, 90], 'A'), 'wrong');
-  assert.equal(session.message([0x90, 64, 90], 'A'), 'wrong');
-  assert.equal(session.message([0x90, 61, 0], 'A'), 'waiting');
-  assert.equal(session.position, 0);
-  session.message([0x80, 64, 10], 'A');
+  assert.equal(session.message([0x90, 60, 90], 'A'), 'waiting');
   assert.equal(session.message([0x90, 64, 90], 'A'), 'advance');
   assert.equal(session.position, 1);
   assert.equal(session.message([0x90, 60, 90], 'A'), 'waiting');
   session.message([0x90, 60, 0], 'A');
   assert.equal(session.message([0x90, 60, 90], 'A'), 'done');
+});
+test('accepts the next note even while a wrong key stays held', () => {
+  const s = new (lib().Practice)([{ pitches: [60] }, { pitches: [62] }, { pitches: [64] }]);
+  assert.equal(s.message([0x90, 60, 90], 'A'), 'advance');
+  assert.equal(s.message([0x90, 61, 90], 'A'), 'wrong');
+  assert.equal(s.message([0x90, 62, 90], 'A'), 'advance');
+  assert.equal(s.position, 2);
+  assert.equal(s.message([0x80, 61, 0], 'A'), 'waiting');
+  assert.equal(s.message([0x90, 64, 90], 'A'), 'done');
+});
+test('completes a chord while an unrelated key is still held', () => {
+  const s = new (lib().Practice)([{ pitches: [60, 64] }]);
+  assert.equal(s.message([0x90, 59, 90], 'A'), 'wrong');
+  assert.equal(s.message([0x90, 60, 90], 'A'), 'waiting');
+  assert.equal(s.message([0x90, 64, 90], 'A'), 'done');
 });
 test('partial chords do not count notes already released', () => {
   const s = new (lib().Practice)([{ pitches: [60, 64] }]);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 – 2026-12-29
+
+- Warte-Modus bewertet nur die erwarteten Töne: Zusätzlich gehaltene oder gleichzeitig angeschlagene Tasten blockieren die nächste Note bzw. den Akkord nicht mehr.
+
 ## 1.0.0 – 2026-12-29
 
 Erste veröffentlichte Version von Levi's Piano School.
