@@ -10,6 +10,7 @@ Die Datei ist eine einzelne, eigenständige HTML-Seite. Nach dem Download einfac
 
 ## Was es kann
 
+- **Vollbild-Übefläche:** Notenblatt und Klaviatur teilen sich den ganzen Bildschirm, ohne Bildlauf und für das iPad quer optimiert. Der Teiler zwischen beiden lässt sich ziehen, mit dem Tausch-Pfeil liegt die Klaviatur oben, und das Bedienfeld (Modus, Hände, Tempo, Loop, MIDI) klappt beim Üben ganz weg.
 - **MIDI öffnen:** `.mid`- und `.midi`-Dateien per Dateiauswahl laden. Die App liest das Originaltempo und Tempowechsel aus der Datei.
 - **Klaviatur und Notenblatt:** 61-Tasten-Ansicht, Notenzeile mit Violin- und Bassschlüssel, Einzelhand- oder Beidhand-Ansicht.
 - **Warten:** Der Zeiger zeigt die nächste Spielstelle. **Im Takt** läuft er im MIDI-Tempo zur Note und wartet dort; **Frei** akzeptiert auch frühere Anschläge.
@@ -17,7 +18,7 @@ Die Datei ist eine einzelne, eigenständige HTML-Seite. Nach dem Download einfac
 - **Tempo:** Wiedergabe mit 25 %, 50 %, 75 % oder 100 % des MIDI-Tempos, auch im Loop.
 - **Loop:** Taktbereich per Zahlenfeld oder direkt im Notenblatt wählen.
 - **Mitlaufende Zeile:** Der Zeiger bleibt mittig, die Noten laufen von rechts nach links. Wischen scrollt frei mit Schwung; der Taktregler und das Taktfeld springen direkt zu einem Takt. Die Ansicht **Zeilen** zeigt weiterhin klassische Zeilen mit Umbruch.
-- **MIDI-Eingang:** Verbindet Web-MIDI-fähige Keyboards. Mehrere Eingänge werden entdoppelt; im Fußbereich lässt sich ein einzelner Eingang wählen. Die Zeile „Zuletzt“ zeigt empfangene Note, Kanal und Annahmestatus.
+- **MIDI-Eingang:** Verbindet Web-MIDI-fähige Keyboards. Mehrere Eingänge werden entdoppelt; im Bedienfeld lässt sich unter **MIDI-Eingang** gezielt ein einzelner Eingang wählen. Die Statuszeile zeigt empfangene Note, Kanal und Annahmestatus.
 
 ## Schnellstart
 
@@ -37,9 +38,9 @@ Dann <http://localhost:8080> im Browser öffnen.
 2. In der App auf **MIDI verbinden** tippen und die MIDI-Freigabe des Browsers erlauben.
 3. Eine MIDI-Datei über **MIDI öffnen** auswählen oder die mitgelieferte Fingerübung nutzen.
 
-Auf dem iPad unterstützt Safari kein Web MIDI. Dort eine Web-MIDI-fähige Browser-App wie **MIDIWeb Browser** verwenden und darin die Seite öffnen. Wenn mehrere MIDI-Eingänge erscheinen, im Fußbereich unter **MIDI-Eingang** gezielt das Digitalpiano auswählen.
+Auf dem iPad unterstützt Safari kein Web MIDI. Dort eine Web-MIDI-fähige Browser-App wie **MIDIWeb Browser** verwenden und darin die Seite öffnen. Wenn mehrere MIDI-Eingänge erscheinen, im Bedienfeld unter **MIDI-Eingang** gezielt das Digitalpiano auswählen.
 
-Die Statuszeile unter den Noten zeigt zum Beispiel `C5 · Kanal 1 · angenommen` oder `wartet auf …`. Kommt dort trotz Tastendruck keine neue Note an, ist die MIDI-Verbindung oder der gewählte Eingang zu prüfen.
+Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` oder `wartet auf …`. Kommt dort trotz Tastendruck keine neue Note an, ist die MIDI-Verbindung oder der gewählte Eingang zu prüfen.
 
 ## Server-Modus: Konten, Katalog, Feedback
 
@@ -67,7 +68,10 @@ Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Dat
 | **25 %–100 %** | Wählt die Geschwindigkeit relativ zum MIDI-Tempo. |
 | **Loop** | Wiederholt einen Taktbereich; nach dem Wischen im Notenblatt pausiert die Wiedergabe. |
 | **Mitlaufend / Zeilen** | Wechselt zwischen durchlaufender Notenzeile und Seitenumbruch. |
-| **Taktregler / Taktfeld** | Springt direkt zu einem Takt. |
+| **Einklappen** | Blendet Titelzeile und Bedienfeld aus, damit Noten und Klaviatur den ganzen Bildschirm nutzen. Der Zustand bleibt gespeichert. |
+| **Teiler ziehen** | Verschiebt die Aufteilung zwischen Notenblatt und Klaviatur; Doppeltipp auf den Teiler stellt die Mitte wieder her. |
+| **⇅ Tauschen** | Legt die Klaviatur über oder unter das Notenblatt. |
+| **Taktregler / Taktfeld** | Springt direkt zu einem Takt; daneben stehen Fortschritt beziehungsweise Zeit, und **Von vorn** springt zum Anfang beziehungsweise Loop-Anfang. |
 | **Tastenanschlag** | Bei Akkorden alle erwarteten Tasten zusammen halten. Die vorige Note darf noch gehalten sein. |
 
 ## Grenzen

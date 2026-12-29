@@ -9,7 +9,7 @@ test('keeps the lockfile and downloadable app on the package version', () => {
   const lock = require('../package-lock.json');
   assert.equal(lock.version, version);
   assert.equal(lock.packages[''].version, version);
-  assert.ok(html.includes(`<span>Levi's Piano School</span><small>v${version}</small>`));
+  assert.ok(html.includes(`<small class="drawer-version" id="practice-version">v${version}</small>`));
 });
 
 test('ships one self-contained page with the expected branding', () => {

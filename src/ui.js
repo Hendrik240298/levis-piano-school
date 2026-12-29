@@ -29,8 +29,9 @@
   const practiceActive = () => !hosted || main.classList.contains('hosted-practice');
   let score, practice, timeline, fileName, importing = 0;
   let hand = 'both', mode = 'wait', page = 0, finished = false, feedback = 'waiting', last = '';
-  let rows = [], rowByBar = [], viewWidth = 0, drawn;
+  let rows = [], rowByBar = [], viewWidth = 0, effWidth = 0, zoom = 1, drawn;
   let view = 'scroll', pace = 'free', viewBar = 0, stream;
+  let split = 0.5, keysTop = false, draggingPanes = false;
   let panning = false, panTimer = 0;
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
@@ -82,10 +83,20 @@
     text($('key-names'), pitches.length ? pitches.map(noteName).join(' · ') : '—');
   }
 
+  // Notation fills its pane: engrave at an effective width, then scale the
+  // fixed-height staff system up to the pane height. All stream coordinates
+  // stay in unscaled engraving units, so scrolling and anchors are unaffected.
+  function fitZoom(available) {
+    if (!(available > 0) || !(stream.d.height > 0)) return 1;
+    return Math.min(2.6, Math.max(0.45, available / stream.d.height));
+  }
+
   function layout(bar) {
     const css = getComputedStyle(elScore);
     viewWidth = elScore.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-    rows = Engraver.systems(score, viewWidth);
+    zoom = fitZoom(elScore.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom));
+    effWidth = Math.max(180, Math.floor(viewWidth / zoom));
+    rows = Engraver.systems(score, effWidth);
     rowByBar = [];
     rows.forEach((row, i) => row.forEach(({ bar: b }) => { rowByBar[b.index] = i; }));
     viewBar = bar;
@@ -97,8 +108,8 @@
     cancelPan();
     if (view === 'scroll') {
       const { d } = stream;
-      elScore.innerHTML = `<div class="stream-score" style="height:${d.height}px">${Engraver.backdrop(stream, viewWidth, hand)}<div class="stream-pan" tabindex="0" aria-label="Notenzeile horizontal verschieben"><div class="stream-track" style="width:${viewWidth + stream.end - stream.start}px;height:${d.height}px"><div class="stream-strip"></div></div></div><div class="stream-guide" style="top:${d.right - 48}px;height:${d.left - d.right + 56}px" aria-hidden="true"></div></div>`;
-    } else elScore.innerHTML = Engraver.row(rows[page], score, viewWidth, hand);
+      elScore.innerHTML = `<div class="stream-score" style="height:${Math.round(d.height * zoom)}px"><div class="zoomer zoom-stream" style="width:${effWidth}px;height:${d.height}px;transform:scale(${zoom})">${Engraver.backdrop(stream, effWidth, hand)}<div class="stream-pan" tabindex="0" aria-label="Notenzeile horizontal verschieben"><div class="stream-track" style="width:${effWidth + stream.end - stream.start}px;height:${d.height}px"><div class="stream-strip"></div></div></div><div class="stream-guide" style="top:${d.right - 48}px;height:${d.left - d.right + 56}px" aria-hidden="true"></div></div></div>`;
+    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand)}</div>`;
     drawn = {
       cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.firstElementChild,
       strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'), programLeft: 0,
@@ -119,7 +130,7 @@
     drawn.first = Math.max(0, viewBar - 7);
     drawn.last = Math.min(score.bars.length - 1, viewBar + 7);
     drawn.offset = stream.states[drawn.first].offset;
-    drawn.strip.style.left = `${viewWidth / 2 + drawn.offset - stream.start}px`;
+    drawn.strip.style.left = `${effWidth / 2 + drawn.offset - stream.start}px`;
     drawn.strip.innerHTML = Engraver.strip(stream, score, drawn.first, drawn.last, hand);
     indexNotations();
   }
@@ -276,7 +287,7 @@
       progress = practice.position;
       count = `${progress} / ${practice.steps.length}`;
     }
-    $('playbar').dataset.state = finished ? 'done' : feedback;
+    $('locator').dataset.state = finished ? 'done' : feedback;
     text($('hint'), picking ? 'Wähle die beiden Grenzen der Schleife.' : panning ? 'Position in der Notenzeile wählen.' : hint);
     text($('last'), last ? `Zuletzt: ${last}` : '');
     $('progress').setAttribute('aria-label', mode === 'tempo' ? 'Zeit im Übebereich' : 'Position im Übebereich');
@@ -300,7 +311,9 @@
 
     text($('play-label'), running ? 'Pause' : 'Start');
     $('play-icon').setAttribute('d', running ? 'M7 5v10m6-10v10' : 'm7 4 9 6-9 6Z');
-    text($('reset-label'), loop ? 'Zum Loop-Anfang' : 'Von vorn');
+    const resetLabel = loop ? 'Zum Loop-Anfang' : 'Von vorn';
+    $('reset').setAttribute('aria-label', resetLabel);
+    $('reset').title = resetLabel;
   }
 
   function reseedWait(bar, exact = false) {
@@ -855,11 +868,84 @@
     paint();
   });
 
-  let width = elScore.clientWidth;
+  // ---- practice screen layout: collapsible chrome, resizable panes --------
+  const panes = $('panes'), paneScore = $('pane-score'), paneKeys = $('pane-keys'), divider = $('pane-divider');
+  const clampSplit = value => Math.min(0.85, Math.max(0.15, value));
+  function applyPanes() {
+    panes.classList.toggle('keys-top', keysTop);
+    paneScore.style.flex = `${split} 1 0`;
+    paneKeys.style.flex = `${1 - split} 1 0`;
+  }
+  function savePanes() {
+    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop })); } catch { /* private mode */ }
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem('lps:panes') || 'null');
+    if (saved && typeof saved.split === 'number') split = clampSplit(saved.split);
+    if (saved) keysTop = !!saved.keysTop;
+  } catch { /* fall back to defaults */ }
+  applyPanes();
+
+  divider.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('#swap')) return;
+    divider.setPointerCapture(e.pointerId);
+    draggingPanes = true;
+  });
+  divider.addEventListener('pointermove', e => {
+    if (!draggingPanes) return;
+    const rect = panes.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    let frac = (e.clientY - rect.top) / rect.height;
+    if (keysTop) frac = 1 - frac; // split is the notation share, whatever side it is on
+    split = clampSplit(frac);
+    applyPanes();
+  });
+  function endPaneDrag() {
+    if (!draggingPanes) return;
+    draggingPanes = false;
+    savePanes();
+    resize();
+  }
+  divider.addEventListener('pointerup', endPaneDrag);
+  divider.addEventListener('pointercancel', endPaneDrag);
+  divider.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const step = e.key === 'ArrowUp' ? -0.05 : 0.05; // visual divider movement
+    split = clampSplit(split + (keysTop ? -step : step));
+    applyPanes();
+    savePanes();
+    resize();
+  });
+  divider.addEventListener('dblclick', () => {
+    split = 0.5;
+    applyPanes();
+    savePanes();
+    resize();
+  });
+  $('swap').addEventListener('click', () => {
+    keysTop = !keysTop;
+    applyPanes();
+    savePanes();
+  });
+
+  function setChrome(open, save = true) {
+    main.classList.toggle('collapsed', !open);
+    $('collapse').setAttribute('aria-expanded', String(open));
+    $('expand').hidden = open;
+    if (save) { try { localStorage.setItem('lps:chrome', open ? 'open' : 'collapsed'); } catch { /* private mode */ } }
+  }
+  $('collapse').addEventListener('click', () => setChrome(false));
+  $('expand').addEventListener('click', () => setChrome(true));
+  try { if (localStorage.getItem('lps:chrome') === 'collapsed') setChrome(false, false); } catch { /* keep default */ }
+
+  let width = elScore.clientWidth, height = elScore.clientHeight;
   if (!hosted) openScore('', demo);
   function resize() {
-    if (!practiceActive() || width === elScore.clientWidth) return;
+    if (!practiceActive() || draggingPanes) return;
+    if (width === elScore.clientWidth && height === elScore.clientHeight) return;
     width = elScore.clientWidth;
+    height = elScore.clientHeight;
     const browsing = picking || (view === 'page' && mode === 'wait' && !travel);
     layout(browsing ? (view === 'scroll' ? viewBar : rowFirst()) : cursorBar());
     paint();
@@ -867,7 +953,7 @@
   if (typeof ResizeObserver === 'function') {
     let queued = 0;
     new ResizeObserver(() => {
-      if (queued || width === elScore.clientWidth) return;
+      if (queued || (width === elScore.clientWidth && height === elScore.clientHeight)) return;
       // Rebuild outside observer delivery; the new score may resize its own container.
       queued = requestAnimationFrame(() => { queued = 0; resize(); });
     }).observe(elScore);

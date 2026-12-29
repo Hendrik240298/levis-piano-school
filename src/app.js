@@ -310,7 +310,7 @@
     $('choose').hidden = true;
     $('demo').hidden = true;
     $('piece-title').tabIndex = -1;
-    $('demo').before(el('button', { class: 'subtle', type: 'button', text: '← Katalog', onclick: backToCatalog }));
+    $('back-slot').append(el('button', { class: 'subtle', type: 'button', text: '← Katalog', onclick: backToCatalog }));
   }
 
   // ---- dialogs ------------------------------------------------------------
