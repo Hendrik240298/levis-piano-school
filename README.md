@@ -2,6 +2,10 @@
 
 Ein schlankes Klavier-Übepult für den Browser: MIDI-Datei öffnen, Noten mitlesen und am Digitalpiano im eigenen Tempo üben. Alles läuft lokal auf dem Gerät – ohne Konto, Server oder Upload.
 
+### [⬇ HTML herunterladen](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html)
+
+Die Datei ist eine einzelne, eigenständige HTML-Seite. Nach dem Download einfach im Browser öffnen – ohne Installation, Konto oder lokalen Server.
+
 ![Levi's Piano School mit Mitlaufender Notenzeile, Klaviatur und Warte-Modus](docs/screenshot.png)
 
 ## Was es kann
@@ -17,7 +21,7 @@ Ein schlankes Klavier-Übepult für den Browser: MIDI-Datei öffnen, Noten mitle
 
 ## Schnellstart
 
-Die fertige Seite liegt als einzelne, eigenständige Datei unter [`dist/index.html`](dist/index.html) und kann direkt geöffnet werden.
+Die fertige Seite liegt als einzelne, eigenständige Datei unter [`dist/index.html`](dist/index.html) und kann direkt geöffnet werden. Alternativ den [HTML-Download](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html) verwenden.
 
 Für Web MIDI am zuverlässigsten über `localhost` starten:
 
