@@ -69,7 +69,10 @@
 
   const gate = $('hosted-gate');
   const gateCard = gate.querySelector('.gate-card');
-  gate.querySelector('.gate-brand').prepend(brandSvg());
+  const gateBrand = gate.querySelector('.gate-brand');
+  const gateVersion = $('hosted-version');
+  const renderGate = (...contents) => gateCard.replaceChildren(gateBrand, ...contents, gateVersion);
+  gateBrand.prepend(brandSvg());
   const catalogScreen = el('section', { class: 'screen', hidden: true });
   const showCatalog = () => { gate.hidden = true; catalogScreen.hidden = false; main.classList.remove('hosted-practice'); };
   const showPractice = () => { gate.hidden = true; catalogScreen.hidden = true; main.classList.add('hosted-practice'); };
@@ -115,7 +118,7 @@
       el('label', { for: 'login-user', text: 'Benutzername' }), username,
       el('label', { for: 'login-key', text: 'Schlüssel' }), key,
       error, submit, toggle);
-    gateCard.replaceChildren(gateCard.firstElementChild, title, intro, form);
+    renderGate(title, intro, form);
     paint();
     username.focus();
   }
@@ -171,7 +174,8 @@
     catalogHeading = el('h2', { tabindex: '-1', text: 'Katalog' });
     catalogScreen.append(
       el('header', { class: 'screen-top' },
-        el('div', { class: 'brand' }, brandSvg(), el('span', { text: 'Levi’s Piano School' })),
+        el('div', { class: 'brand' }, brandSvg(), el('span', { text: 'Levi’s Piano School' }),
+          el('span', { class: 'hosted-version', text: gateVersion.textContent })),
         el('span', { class: 'account', text: `Angemeldet als ${session.username}${session.role === 'admin' ? ' · Admin' : ''}` })),
       el('div', { class: 'screen-head' }, catalogHeading, actions),
       uploadInput, status,
@@ -395,8 +399,7 @@
 
   let session = null;
   async function checkSession() {
-    gateCard.replaceChildren(gateCard.firstElementChild,
-      el('p', { class: 'sheet-intro', role: 'status', text: 'Sitzung wird geprüft …' }));
+    renderGate(el('p', { class: 'sheet-intro', role: 'status', text: 'Sitzung wird geprüft …' }));
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
@@ -407,8 +410,7 @@
       }
     } catch {
       const retry = el('button', { id: 'retry-session', class: 'primary', type: 'button', text: 'Erneut versuchen', onclick: checkSession });
-      gateCard.replaceChildren(gateCard.firstElementChild,
-        el('p', { class: 'sheet-error', role: 'alert' }, 'Sitzung konnte nicht geprüft werden.'), retry);
+      renderGate(el('p', { class: 'sheet-error', role: 'alert' }, 'Sitzung konnte nicht geprüft werden.'), retry);
       retry.focus();
       return;
     } finally { clearTimeout(timeout); }

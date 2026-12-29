@@ -10,6 +10,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { after, before, test } = require('node:test');
 const { chromium } = require('playwright');
+const buildVersion = `v${require('../package.json').version}`;
 
 const artifact = path.resolve(__dirname, '../dist/index.html');
 const activeSession = { mode: 'hosted', authed: true, setup: false, username: 'fixture', role: 'user' };
@@ -90,6 +91,7 @@ test('hosted HTML presents only the loading gate without JavaScript', async t =>
   const page = await pageFor(t, { javaScriptEnabled: false });
   await page.goto(origin);
   await page.getByText('Sitzung wird geprüft …', { exact: true }).waitFor();
+  await page.locator('#hosted-gate').getByText(buildVersion, { exact: true }).waitFor();
   assert.equal(await practiceView(page).isVisible(), false);
 });
 
@@ -367,14 +369,16 @@ test('real loopback server saves only the successfully opened score to recents',
     await rm(dataDir, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${local.address().port}/`;
-  const page = await pageFor(t);
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
   const servedHtml = await (await fetch(base)).text();
   assert.match(servedHtml, /<html\b[^>]*\bdata-hosted="1"/);
   await page.goto(base);
   await page.getByLabel('Benutzername').fill('BrowserTest');
+  await page.locator('#hosted-gate').getByText(buildVersion, { exact: true }).waitFor();
   await page.getByLabel('Schlüssel', { exact: true }).fill(randomUUID());
   await page.getByRole('button', { name: 'Admin-Konto anlegen' }).click();
   await page.getByRole('heading', { name: 'Katalog', level: 2 }).waitFor();
+  await page.locator('.screen-top').getByText(buildVersion, { exact: true }).waitFor();
   await page.locator('.screen input[type=file]').setInputFiles([
     { name: 'Gültig.mid', mimeType: 'audio/midi', buffer: midi(65) },
     { name: 'Defekt.mid', mimeType: 'audio/midi', buffer: Buffer.from('not MIDI') },

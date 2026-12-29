@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2 – 2026-12-29
+
+- Anmeldung und Katalog zeigen die Version des tatsächlich ausgelieferten Builds. Kein Wechsel des Speicherformats gegenüber v1.2.1.
+
 ## 1.2.1 – 2026-12-29
 
 - Verspiegelte MIDI-Eingänge halten Anschlag und Loslassen zusammen. Wiederholte Noten bleiben spielbar, auch wenn die Eingänge beim Loslassen in anderer Reihenfolge liefern.

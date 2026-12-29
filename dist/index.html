@@ -29,6 +29,8 @@ dialog.sheet{margin:auto;border:1px solid var(--line);border-radius:12px;backgro
 .gate{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--ground)}.gate-card{width:min(92vw,400px);background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:24px 24px 20px;display:flex;flex-direction:column;gap:7px;box-shadow:0 24px 60px rgba(20 30 15/.18)}.gate-brand{display:flex;align-items:center;gap:9px;font:600 1.02rem var(--serif);color:var(--green)}.gate-brand svg{width:26px;height:26px}.gate-card h2{font:600 1.28rem var(--serif);margin:5px 0 0}.gate-card .sheet-intro{margin:0}.gate-card form{display:flex;flex-direction:column;gap:5px}.gate-card label{font-size:.74rem;font-weight:650;color:var(--muted);margin-top:7px}.gate-card input{min-height:44px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);padding:10px 11px;font:inherit;width:100%}.gate-card input:focus-visible{outline:2px solid var(--green);outline-offset:1px}.gate-card button[type=submit]{margin-top:10px}.screen{min-height:100dvh;padding:22px clamp(16px,4vw,48px) 32px;max-width:1184px;margin:auto;display:flex;flex-direction:column;gap:4px}.screen-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:13px;margin-bottom:6px}.screen-top .brand{font:1.16rem/1 var(--serif)}.screen-top .brand svg{width:27px;height:27px}.account{font-family:var(--mono);font-size:.7rem;color:var(--muted)}.screen-head{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-top:6px}.screen-head h2{font:600 clamp(1.9rem,4.5vw,2.7rem)/1.05 var(--serif);letter-spacing:-.035em;margin:0}.screen-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.screen h3{font:650 .72rem var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--green);margin:18px 0 0}.screen-status{margin:4px 0 0;color:var(--green);font-size:.82rem;min-height:1.2em;overflow-wrap:anywhere}.tile-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:12px;margin-top:8px}.tile{border:1px solid var(--line);border-radius:10px;background:var(--paper);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:1fr auto}.tile:hover{background:#f4f6ee}.tile-action{grid-column:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:6px;padding:13px 15px;border:0;border-radius:9px;background:transparent;text-align:left}.tile-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.tile-name{font:600 .95rem -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}.tile-meta{color:var(--muted);font-size:.74rem;margin:0}.tile audio{grid-column:1/-1;width:calc(100% - 30px);margin:0 15px 13px}.tile .tile-delete{align-self:start;margin:7px 8px 0 0;font-size:.72rem;min-height:44px;padding-inline:7px}.tiles-empty{color:var(--muted);font-size:.85rem;margin:8px 0 0}.screen .privacy{font-family:var(--mono);font-size:.68rem;color:var(--muted);margin-top:22px}
 /* Only the hosted HTTP response opts in, before scripts run or the page paints. */
 html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hosted-practice){display:none}
+.hosted-version{color:var(--muted);font:.72rem/1.3 var(--mono);white-space:nowrap}
+.gate-card .hosted-version{align-self:flex-end;margin-top:3px}
 </style>
 </head>
 <body>
@@ -36,13 +38,14 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
+    <small class="hosted-version" id="hosted-version">v1.2.2</small>
   </div>
 </section>
 <main class="app">
   <header class="top">
     <div class="brand">
       <svg viewBox="0 0 34 34" aria-hidden="true"><rect x=".5" y=".5" width="33" height="33" rx="8" fill="none" stroke="currentColor"/><path d="M10 10v14m7-14v14m7-14v14M13.5 10v8m7-8v8" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></svg>
-      <span>Levi's Piano School</span><small>v1.2.1</small>
+      <span>Levi's Piano School</span><small>v1.2.2</small>
     </div>
     <button class="midi" id="midi" type="button"><span class="dot" aria-hidden="true"></span><span id="midi-label">MIDI verbinden</span></button>
   </header>
@@ -1752,7 +1755,10 @@ const Engraver = (() => {
 
   const gate = $('hosted-gate');
   const gateCard = gate.querySelector('.gate-card');
-  gate.querySelector('.gate-brand').prepend(brandSvg());
+  const gateBrand = gate.querySelector('.gate-brand');
+  const gateVersion = $('hosted-version');
+  const renderGate = (...contents) => gateCard.replaceChildren(gateBrand, ...contents, gateVersion);
+  gateBrand.prepend(brandSvg());
   const catalogScreen = el('section', { class: 'screen', hidden: true });
   const showCatalog = () => { gate.hidden = true; catalogScreen.hidden = false; main.classList.remove('hosted-practice'); };
   const showPractice = () => { gate.hidden = true; catalogScreen.hidden = true; main.classList.add('hosted-practice'); };
@@ -1798,7 +1804,7 @@ const Engraver = (() => {
       el('label', { for: 'login-user', text: 'Benutzername' }), username,
       el('label', { for: 'login-key', text: 'Schlüssel' }), key,
       error, submit, toggle);
-    gateCard.replaceChildren(gateCard.firstElementChild, title, intro, form);
+    renderGate(title, intro, form);
     paint();
     username.focus();
   }
@@ -1854,7 +1860,8 @@ const Engraver = (() => {
     catalogHeading = el('h2', { tabindex: '-1', text: 'Katalog' });
     catalogScreen.append(
       el('header', { class: 'screen-top' },
-        el('div', { class: 'brand' }, brandSvg(), el('span', { text: 'Levi’s Piano School' })),
+        el('div', { class: 'brand' }, brandSvg(), el('span', { text: 'Levi’s Piano School' }),
+          el('span', { class: 'hosted-version', text: gateVersion.textContent })),
         el('span', { class: 'account', text: `Angemeldet als ${session.username}${session.role === 'admin' ? ' · Admin' : ''}` })),
       el('div', { class: 'screen-head' }, catalogHeading, actions),
       uploadInput, status,
@@ -2078,8 +2085,7 @@ const Engraver = (() => {
 
   let session = null;
   async function checkSession() {
-    gateCard.replaceChildren(gateCard.firstElementChild,
-      el('p', { class: 'sheet-intro', role: 'status', text: 'Sitzung wird geprüft …' }));
+    renderGate(el('p', { class: 'sheet-intro', role: 'status', text: 'Sitzung wird geprüft …' }));
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
@@ -2090,8 +2096,7 @@ const Engraver = (() => {
       }
     } catch {
       const retry = el('button', { id: 'retry-session', class: 'primary', type: 'button', text: 'Erneut versuchen', onclick: checkSession });
-      gateCard.replaceChildren(gateCard.firstElementChild,
-        el('p', { class: 'sheet-error', role: 'alert' }, 'Sitzung konnte nicht geprüft werden.'), retry);
+      renderGate(el('p', { class: 'sheet-error', role: 'alert' }, 'Sitzung konnte nicht geprüft werden.'), retry);
       retry.focus();
       return;
     } finally { clearTimeout(timeout); }

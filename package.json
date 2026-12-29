@@ -1,6 +1,6 @@
 {
   "name": "levis-piano-school",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "description": "MIDI practice in the browser: load a .mid file, read the score, and play along with a connected piano.",
   "license": "MIT",
