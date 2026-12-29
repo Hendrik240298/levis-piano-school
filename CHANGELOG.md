@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 – 2026-12-29
+
+Neue Server-Startseite: Anmeldung als Vollbild-Barriere, danach eine Katalogseite mit Kacheln statt einer Dialogliste; das Übepult öffnet sich erst auf Tipp auf ein Stück und zeigt nur noch die Übeseite.
+
+- **Anmeldung:** Eigene Vollbildseite; hinter der Anmeldung ist nichts von der Übeseite sichtbar.
+- **Katalogseite (Startseite nach der Anmeldung):** Abschnitt **Zuletzt gespielt** (persönlich, bis zu 10 zuletzt geübte Stücke) und Abschnitt **Katalog** (alle Dateien), jeweils als Kacheln mit Name, Kennzeichen MIDI/Audio und Angaben. Oben: **Hochladen**, **Feedback**, **Verwaltung** (nur Admins), **Abmelden**.
+- **Übepult im Server-Modus:** Öffnet sich beim Tipp auf eine MIDI-Kachel; ohne **MIDI öffnen**, ohne Demo-Knopf und ohne Katalog-Knöpfe. **← Katalog** führt zurück. Audio-Kacheln spielen direkt in der Kachel.
+- **Spielverlauf:** `POST /api/plays` und `GET /api/recent` je Nutzer (`data/plays.json`, maximal 500 Einträge, 10 zuletzt unterschiedliche Stücke).
+- Die eigenständige HTML-Datei bleibt unverändert nutzbar (Demo, MIDI öffnen, lokale Dateien).
+
 ## 1.1.0 – 2026-12-29
 
 Server-Modus für den Betrieb im Heimnetz: Konten, geteilter Katalog und Feedback. Die eigenständige HTML-Datei bleibt unverändert nutzbar; die neuen Funktionen erscheinen nur, wenn die Seite über `server/server.mjs` ausgeliefert wird.

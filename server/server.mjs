@@ -46,6 +46,7 @@ export function createServer(options = {}) {
   const users = new JsonStore(path.join(dataDir, 'users.json'), {});
   const invites = new JsonStore(path.join(dataDir, 'invites.json'), {});
   const music = new JsonStore(path.join(dataDir, 'music.json'), []);
+  const plays = new JsonStore(path.join(dataDir, 'plays.json'), []);
   const feedbackFile = path.join(dataDir, 'feedback.md');
   const secretFile = path.join(dataDir, 'session.key');
   const cookieSecure = (options.cookieSecure ?? process.env.COOKIE_SECURE) === 'true';
@@ -299,6 +300,32 @@ export function createServer(options = {}) {
       await unlink(path.join(musicDir, `${entry.id}.${entry.ext}`)).catch(() => {});
       await music.update(list => { const at = list.findIndex(item => item.id === entry.id); if (at >= 0) list.splice(at, 1); });
       return sendJson(res, 200, {});
+    }
+
+    if (step === 'plays' && route.length === 2 && method === 'POST') {
+      const { id } = await readJson(req);
+      const entry = await findEntry(id);
+      if (!entry) throw new RequestError(404, 'Die Datei existiert nicht mehr.');
+      await plays.update(list => {
+        list.push({ user: user.username, id, at: new Date().toISOString() });
+        if (list.length > 500) list.splice(0, list.length - 500);
+      });
+      return sendJson(res, 200, {});
+    }
+
+    if (step === 'recent' && route.length === 2 && method === 'GET') {
+      const list = await plays.load();
+      const mine = list.filter(entry => entry.user === user.username);
+      const seen = new Set();
+      const recent = [];
+      for (const entry of mine.slice().reverse()) {
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        const piece = await findEntry(entry.id);
+        if (piece) recent.push({ ...piece, at: entry.at });
+        if (recent.length >= 10) break;
+      }
+      return sendJson(res, 200, recent);
     }
 
     if (step === 'feedback' && route.length === 2 && method === 'POST') {

@@ -443,7 +443,7 @@
     $('piece-title').textContent = name || 'Fünf Finger';
     const { num, den } = score.bars[0];
     $('piece-meta').textContent = `${score.bars.length} ${score.bars.length === 1 ? 'Takt' : 'Takte'} · ${num}/${den}${name ? ' · vereinfachte Notation' : ' · zum Ausprobieren'}`;
-    $('demo').hidden = !name;
+    $('demo').hidden = !name || document.documentElement.dataset.hosted === '1';
     $('test-box').hidden = !!name;
     $('file-error').hidden = true;
     $('bar-slider').max = score.bars.length;

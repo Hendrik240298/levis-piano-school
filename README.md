@@ -45,10 +45,12 @@ Die Statuszeile unter den Noten zeigt zum Beispiel `C5 · Kanal 1 · angenommen`
 
 `server/server.mjs` liefert die Seite aus und ergänzt sie um Funktionen für den Betrieb im Netz. Die eigenständige Datei bleibt unverändert; die neuen Knöpfe erscheinen nur, wenn die Seite vom Server kommt.
 
-- **Konten nur mit Einladung:** Beim ersten Start legt die **Ersteinrichtung** das Admin-Konto an (Benutzername + langer Schlüssel). Admins erstellen im Katalog unter **Verwaltung** Einladungsschlüssel und geben sie weiter. Eingeladene registrieren sich mit Benutzername + Einladungsschlüssel; dieser Schlüssel ist danach ihr Zugangsschlüssel. Schlüssel werden nur als SHA-256-Hash gespeichert. Nach 5 Fehlversuchen ist die Anmeldung 10 Minuten gesperrt.
-- **Katalog:** Angemeldete Nutzer laden MIDI-Dateien (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen die Dateien: MIDI per **Üben** direkt ins Übepult laden, Audio per **Anhören** abspielen. Löschen dürfen Admins und die hochladende Person.
-- **Feedback:** Der Knopf **Feedback** im Hauptmenü speichert jeden Eintrag mit Datum und Benutzername in `data/feedback.md`. Admins können die Datei unter **Verwaltung → Feedback ansehen** öffnen.
-- **Daten:** Alles liegt im Volume `data/`: `users.json`, `invites.json`, `music.json`, `music/`, `feedback.md`, `session.key`. `data/` gehört nicht ins Git.
+- **Konten nur mit Einladung:** Beim ersten Start legt die **Ersteinrichtung** das Admin-Konto an (Benutzername + langer Schlüssel). Admins erstellen unter **Verwaltung** Einladungsschlüssel und geben sie weiter. Eingeladene registrieren sich mit Benutzername + Einladungsschlüssel; dieser Schlüssel ist danach ihr Zugangsschlüssel. Schlüssel werden nur als SHA-256-Hash gespeichert. Nach 5 Fehlversuchen ist die Anmeldung 10 Minuten gesperrt.
+- **Anmeldung als Barriere:** Die Anmeldung ist eine eigene Vollbildseite; dahinter ist nichts von der Übeseite sichtbar. Nach der Anmeldung öffnet sich die **Katalogseite** (Startseite) mit zwei Kachel-Abschnitten: **Zuletzt gespielt** (persönlich, die letzten 10 geübten Stücke) und **Katalog** (alle Dateien).
+- **Katalog:** Angemeldete Nutzer laden über **Hochladen** MIDI-Dateien (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen die Dateien als Kacheln: Tipp auf eine MIDI-Kachel öffnet das Übepult, Tipp auf eine Audio-Kachel spielt sie direkt in der Kachel ab. Löschen dürfen Admins und die hochladende Person.
+- **Übepult (Server-Modus):** Öffnet sich aus dem Katalog und zeigt nur die Übeseite — ohne **MIDI öffnen** und ohne Katalog-Knöpfe; **← Katalog** führt zurück zur Startseite. Das Öffnen eines Stücks wird als „zuletzt gespielt" vermerkt.
+- **Feedback:** Der Knopf **Feedback** auf der Katalogseite speichert jeden Eintrag mit Datum und Benutzername in `data/feedback.md`. Admins können die Datei unter **Verwaltung → Feedback ansehen** öffnen.
+- **Daten:** Alles liegt im Volume `data/`: `users.json`, `invites.json`, `music.json`, `music/`, `plays.json` (Spielverlauf), `feedback.md`, `session.key`. `data/` gehört nicht ins Git.
 
 ### Mit Docker starten
 

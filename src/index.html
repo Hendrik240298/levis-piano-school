@@ -17,7 +17,7 @@
   <header class="top">
     <div class="brand">
       <svg viewBox="0 0 34 34" aria-hidden="true"><rect x=".5" y=".5" width="33" height="33" rx="8" fill="none" stroke="currentColor"/><path d="M10 10v14m7-14v14m7-14v14M13.5 10v8m7-8v8" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></svg>
-      <span>Levi's Piano School</span><small>v1.1.0</small>
+      <span>Levi's Piano School</span><small>v1.2.0</small>
     </div>
     <button class="midi" id="midi" type="button"><span class="dot" aria-hidden="true"></span><span id="midi-label">MIDI verbinden</span></button>
   </header>
@@ -29,8 +29,6 @@
       <p class="piece-meta" id="piece-meta"></p>
     </div>
     <div class="files">
-      <button id="catalogue" class="subtle" type="button" hidden>Katalog</button>
-      <button id="feedback-btn" class="subtle" type="button" hidden>Feedback</button>
       <button id="demo" class="subtle" type="button" hidden>Demo öffnen</button>
       <button id="choose" class="primary" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>MIDI öffnen</button>
       <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
@@ -119,9 +117,7 @@
         <select id="midi-picker"></select>
       </details>
     </div>
-    <button id="logout" class="subtle" type="button" hidden>Abmelden</button>
-    <span id="account" class="privacy" hidden></span>
-    <span class="privacy" id="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span>
+    <span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span>
   </footer>
 </main>
 <script id="piano-core">/* CORE */</script>

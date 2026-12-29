@@ -192,6 +192,40 @@ test('server: feedback lands as markdown, readable by admins only', async () => 
   }
 });
 
+test('server: plays feed the personal recently-played list', async () => {
+  const { base, stop } = await startServer();
+  const admin = client(base);
+  const levi = client(base);
+  const nico = client(base);
+  try {
+    await admin.call('POST', '/api/setup', { json: { username: 'Hendrik', key: ADMIN_KEY } });
+    const inviteA = await (await admin.call('POST', '/api/admin/invites', { json: {} })).json();
+    await levi.call('POST', '/api/register', { json: { username: 'Levi', key: inviteA.key } });
+    const inviteB = await (await admin.call('POST', '/api/admin/invites', { json: {} })).json();
+    await nico.call('POST', '/api/register', { json: { username: 'Nico', key: inviteB.key } });
+
+    const entry = await (await admin.call('POST', '/api/music', multipart('Stück.mid', [1, 2, 3]))).json();
+    assert.deepEqual(await (await levi.call('GET', '/api/recent')).json(), []);
+
+    // Practising records the piece once for that user, newest first, without duplicates.
+    assert.equal((await levi.call('POST', '/api/plays', { json: { id: entry.id } })).status, 200);
+    assert.equal((await levi.call('POST', '/api/plays', { json: { id: entry.id } })).status, 200);
+    const recent = await (await levi.call('GET', '/api/recent')).json();
+    assert.equal(recent.length, 1);
+    assert.equal(recent[0].name, 'Stück');
+    assert.ok(recent[0].at);
+
+    // The list is personal: Nico has not played anything.
+    assert.deepEqual(await (await nico.call('GET', '/api/recent')).json(), []);
+
+    // Unknown pieces cannot be recorded; auth is required.
+    assert.equal((await levi.call('POST', '/api/plays', { json: { id: 'abcdef012345' } })).status, 404);
+    assert.equal((await client(base).call('GET', '/api/recent')).status, 401);
+  } finally {
+    await stop();
+  }
+});
+
 test('multipart parser keeps tricky filenames intact', async () => {
   const { parseMultipart } = await import('../server/multipart.mjs');
   const boundary = '----x';
