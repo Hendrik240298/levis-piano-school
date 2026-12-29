@@ -1,0 +1,849 @@
+(() => {
+  const $ = id => document.getElementById(id);
+  const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+  const demo = {
+    ppq: 96, tempos: [{ tick: 0, us: 750000 }],
+    notes: [
+      [0, 1, [60]], [1, 1, [62]], [2, 1, [64]], [3, 1, [65]],
+      [4, 2, [67]], [6, 2, [65]],
+      [8, 1, [48]], [9, 1, [55]], [10, 2, [48]],
+      [12, 2, [48, 60, 64]], [14, 2, [48, 60, 64]],
+      [16, 1, [67]], [17, 1, [65]], [18, 1, [64]], [19, 1, [62]],
+      [20, 1, [60]], [21, 1, [64]], [22, 1, [62]], [23, 1, [65]],
+      [24, 1, [48]], [25, 1, [55]], [26, 1, [48]], [27, 1, [55]],
+      [28, 1, [48, 60]], [29, 1, [62]], [30, 1, [55, 64]], [31, 1, [65]],
+      [32, 2, [48, 60, 64]], [34, 2, [55, 62, 67]],
+      [36, 1, [48, 60]], [37, 1, [55, 62]], [38, 2, [48, 60, 64]],
+    ].flatMap(([start, length, pitches]) => pitches.map(pitch => ({ start: start * 96, end: (start + length) * 96, pitch }))),
+  };
+  const noteName = n => ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'H'][n % 12] + (Math.floor(n / 12) - 1);
+  const clockLabel = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+  const testKeys = new Map([['q', 48], ['w', 55], ['a', 60], ['s', 62], ['d', 64], ['f', 65], ['g', 67]]);
+  const blackKeys = new Set([1, 3, 6, 8, 10]);
+  const ports = new Map(), testHeld = new Map(), midiHeld = new Map(), keys = new Map();
+  const midiRecent = [];
+  let midiChoice = 'all';
+  const elScore = $('score');
+  let score, practice, timeline, fileName, importing = 0;
+  let hand = 'both', mode = 'wait', page = 0, finished = false, feedback = 'waiting', last = '';
+  let rows = [], rowByBar = [], viewWidth = 0, drawn;
+  let view = 'scroll', pace = 'free', viewBar = 0, stream;
+  let panning = false, panTimer = 0, allowStartAhead = false;
+  let loop = null, picking = null, span;
+  let atMs = 0, origin = 0, running = false, raf = 0;
+  let tempoRate = 1;
+  const EARLY_WINDOW_MS = 70;
+  let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
+  let waitTime = 0, waitRound = 0;
+  let midiAccess = null, connecting = false;
+  let lastKeys = '', lastCue = '';
+  const target = () => practice.steps[practice.position];
+  const shown = bar => view === 'scroll' ? bar === viewBar : rowByBar[bar] === page;
+  const inScore = bar => view === 'scroll' ? drawn.anchors.has(bar) : shown(bar);
+  const cursorBar = () => Piano.barAt(score, score.clock.toTick(atMs));
+  const currentBar = () => mode === 'wait' && target() ? target().bar : Piano.barAt(score, score.clock.toTick(atMs));
+  const rowFirst = () => rows[page][0].bar.index;
+  const rowLast = () => rows[page].at(-1).bar.index;
+
+  function drawKeyboard() {
+    let low = 36, high = 96;
+    for (const n of score.timed) {
+      low = Math.min(low, Math.floor(n.pitch / 12) * 12);
+      high = Math.min(127, Math.max(high, Math.ceil(n.pitch / 12) * 12));
+    }
+    let whites = '', sharps = '', labels = '', count = 0;
+    for (let p = low; p <= high; p++) {
+      if (blackKeys.has(p % 12)) sharps += `<rect data-pitch="${p}" class="piano-key piano-black" x="${count * 24 - 7}" y="0" width="14" height="50" rx="2"/>`;
+      else {
+        const x = count++ * 24;
+        whites += `<rect data-pitch="${p}" class="piano-key piano-white" x="${x}" y="0" width="24" height="80" rx="2"/>`;
+        if (p % 12 === 0) labels += `<text class="piano-label" x="${x + 12}" y="71" text-anchor="middle">${noteName(p)}</text>`;
+      }
+    }
+    $('keyboard').innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${count * 24} 80" preserveAspectRatio="none" role="img" aria-label="Klaviatur mit ${high - low + 1} Tasten">${whites}${sharps}${labels}</svg>`;
+    keys.clear();
+    for (const key of $('keyboard').querySelectorAll('[data-pitch]')) keys.set(Number(key.dataset.pitch), key);
+    lastKeys = '';
+  }
+
+  function showKeys(notes) {
+    const pitches = [...new Set(notes.map(note => note.pitch))].sort((a, b) => a - b);
+    const down = new Set([...midiHeld.values(), ...testHeld.values()]);
+    const signature = `${pitches.join(',')}:${[...down].join(',')}`;
+    if (signature === lastKeys) return;
+    lastKeys = signature;
+    for (const [pitch, key] of keys) {
+      key.classList.toggle('is-target', pitches.includes(pitch));
+      key.classList.toggle('is-down', down.has(pitch));
+    }
+    text($('key-names'), pitches.length ? pitches.map(noteName).join(' · ') : '—');
+  }
+
+  function layout(bar) {
+    const css = getComputedStyle(elScore);
+    viewWidth = elScore.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    rows = Engraver.systems(score, viewWidth);
+    rowByBar = [];
+    rows.forEach((row, i) => row.forEach(({ bar: b }) => { rowByBar[b.index] = i; }));
+    viewBar = bar;
+    page = rowByBar[bar];
+    draw();
+  }
+
+  function draw() {
+    cancelPan();
+    if (view === 'scroll') {
+      const { d } = stream;
+      elScore.innerHTML = `<div class="stream-score" style="height:${d.height}px">${Engraver.backdrop(stream, viewWidth, hand)}<div class="stream-pan" tabindex="0" aria-label="Notenzeile horizontal verschieben"><div class="stream-track" style="width:${viewWidth + stream.end - stream.start}px;height:${d.height}px"><div class="stream-strip"></div></div></div><div class="stream-guide" style="top:${d.right - 48}px;height:${d.left - d.right + 56}px" aria-hidden="true"></div></div>`;
+    } else elScore.innerHTML = Engraver.row(rows[page], score, viewWidth, hand);
+    drawn = {
+      cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.firstElementChild,
+      strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'), programLeft: 0,
+    };
+    if (drawn.scroller) {
+      const scroller = drawn.scroller;
+      scroller.addEventListener('scroll', readPan, { passive: true });
+      scroller.addEventListener('scrollend', settlePan);
+      mountStrip();
+    } else {
+      drawn.line.classList.toggle('can-swipe', drawn.line.scrollWidth <= drawn.line.clientWidth + 1);
+      indexNotations();
+    }
+    updateNavigation();
+  }
+
+  function mountStrip() {
+    drawn.first = Math.max(0, viewBar - 7);
+    drawn.last = Math.min(score.bars.length - 1, viewBar + 7);
+    drawn.offset = stream.states[drawn.first].offset;
+    drawn.strip.style.left = `${viewWidth / 2 + drawn.offset - stream.start}px`;
+    drawn.strip.innerHTML = Engraver.strip(stream, score, drawn.first, drawn.last, hand);
+    indexNotations();
+  }
+
+  function indexNotations() {
+    const measures = [...elScore.querySelectorAll('.measure-hit')];
+    const anchors = new Map(measures.map(node => {
+      const bar = score.bars[Number(node.dataset.bar)];
+      const points = [{ tick: bar.rawStart, x: Number(node.dataset.xStart) }];
+      for (const anchor of node.querySelectorAll('[data-anchor]')) {
+        const raw = Number(anchor.dataset.anchor), prior = points.at(-1);
+        if (raw > prior.tick) points.push({ tick: raw, x: Number(anchor.dataset.x) });
+        else if (raw === prior.tick) prior.x = Number(anchor.dataset.x);
+      }
+      points.push({ tick: bar.rawEnd, x: Number(node.dataset.xEnd) });
+      return [bar.index, points];
+    }));
+    Object.assign(drawn, { measures, anchors,
+      markers: [...elScore.querySelectorAll('.marker')], notes: [...elScore.querySelectorAll('.notes')],
+    });
+    for (const el of [...drawn.markers, ...drawn.notes]) el.dataset.bar = el.closest('[data-bar]').dataset.bar;
+    lastCue = '';
+    paintRange();
+  }
+
+  function updateNavigation() {
+    const scroll = view === 'scroll';
+    text($('page-label'), scroll ? `Takt ${viewBar + 1}` : rowFirst() === rowLast() ? `Takt ${rowFirst() + 1}` : `Takt ${rowFirst() + 1}–${rowLast() + 1}`);
+    $('prev').disabled = scroll ? viewBar === 0 : page === 0;
+    $('next').disabled = scroll ? viewBar === score.bars.length - 1 : page === rows.length - 1;
+    for (const [id, label] of [['prev', scroll ? 'Vorheriger Takt' : 'Vorherige Zeile'], ['next', scroll ? 'Nächster Takt' : 'Nächste Zeile']]) {
+      $(id).setAttribute('aria-label', label);
+      $(id).title = label;
+    }
+  }
+
+  function showBar(bar) {
+    if (shown(bar)) return;
+    viewBar = bar;
+    page = rowByBar[bar];
+    if (drawn.strip) {
+      if (bar < drawn.first + (drawn.first ? 4 : 0)
+        || bar > drawn.last - (drawn.last === score.bars.length - 1 ? 0 : 4)) mountStrip();
+      updateNavigation();
+    } else draw();
+  }
+
+  function cancelPan() {
+    clearTimeout(panTimer);
+    panTimer = 0;
+    panning = false;
+  }
+
+  function schedulePanEnd() {
+    clearTimeout(panTimer);
+    panTimer = setTimeout(settlePan, 160);
+  }
+
+  function readPan(e) {
+    if (e.currentTarget !== drawn.scroller) return;
+    const left = drawn.scroller.scrollLeft;
+    if (!panning && Math.abs(left - drawn.programLeft) < 0.5) return;
+    if (!panning) {
+      panning = true;
+      stop(false);
+      finished = false;
+      feedback = 'waiting';
+    }
+    const position = Math.max(stream.start, Math.min(stream.end, stream.start + left));
+    const bar = stream.barAtPosition(position);
+    showBar(bar);
+    const tick = Piano.project(drawn.anchors.get(bar), position - drawn.offset, 'x', 'tick');
+    atMs = score.clock.toMs(tick);
+    drawn.strip.style.transform = '';
+    suppressTapUntil = performance.now() + 300;
+    schedulePanEnd();
+    paint();
+  }
+
+  function settlePan() {
+    if (!panning) return;
+    clearTimeout(panTimer);
+    panTimer = 0;
+    panning = false;
+    if (mode === 'wait' && !picking) reseedWait(cursorBar(), true);
+    paint();
+  }
+
+  function reveal(x) {
+    const line = drawn.line;
+    if (line.scrollWidth <= line.clientWidth) return;
+    if (x > line.scrollLeft + line.clientWidth - 26) line.scrollLeft = x - line.clientWidth * .65;
+    else if (x < line.scrollLeft + 10) line.scrollLeft = Math.max(0, x - 25);
+  }
+
+  function showCursor(bar, tick, visible) {
+    const points = drawn.anchors.get(bar);
+    drawn.cursor.toggleAttribute('hidden', !visible || !points);
+    if ((!visible && !drawn.strip) || !points) return;
+    const x = Piano.project(points, tick, 'tick', 'x');
+    if (drawn.strip) {
+      if (panning) return;
+      const position = drawn.offset + x - stream.start;
+      if (Math.abs(drawn.scroller.scrollLeft - position) >= 0.5) drawn.scroller.scrollLeft = position;
+      drawn.programLeft = drawn.scroller.scrollLeft;
+      drawn.strip.style.transform = `translateX(${drawn.programLeft - position}px)`;
+      return;
+    }
+    drawn.cursor.setAttribute('x1', x);
+    drawn.cursor.setAttribute('x2', x);
+    reveal(x);
+  }
+
+  function paintCue(notes, step) {
+    const highlights = new Set(notes.map(n => `${n.bar}:${n.tick}:${n.hand}`));
+    const cue = `${mode}:${step?.bar}:${step?.tick}:${[...highlights].join(',')}`;
+    if (cue !== lastCue) {
+      lastCue = cue;
+      for (const mark of drawn.markers) {
+        const visible = step && Number(mark.dataset.bar) === step.bar && Number(mark.dataset.tick) === step.tick;
+        mark.toggleAttribute('hidden', !visible);
+
+      }
+      for (const note of drawn.notes) note.classList.toggle('active', note.hasAttribute('data-attack') && highlights.has(`${note.dataset.bar}:${note.dataset.tick}:${note.dataset.staff}`));
+    }
+    showKeys(notes);
+  }
+
+  function paint() {
+    let hint = '', count = '', progress = 0, max = 1;
+    const tick = score.clock.toTick(atMs);
+    const bar = Piano.barAt(score, tick);
+    text($('bpm'), `${Math.round(score.clock.bpmAt(tick) * (mode === 'tempo' ? tempoRate : 1))} BPM`);
+    if (mode === 'tempo') {
+      showCursor(bar, tick, !picking);
+      paintCue(picking || finished ? [] : timeline.at(atMs));
+      hint = finished ? 'Am Ende angekommen.' : running ? 'Läuft im MIDI-Tempo.' : 'Starten und im Tempo mitspielen.';
+      max = Math.max(1, span.end - span.start);
+      progress = Math.max(0, Math.min(max, atMs - span.start));
+      count = `${clockLabel(progress)} / ${clockLabel(max)}`;
+    } else {
+      const step = target();
+      const visible = !picking && !panning && step && inScore(step.bar);
+      const guided = !picking && !panning && step && (visible || travel || allowStartAhead);
+      const notes = guided ? step.notes.filter(n => hand === 'both' || n.hand === hand).map(n => ({ ...n, tick: step.tick, bar: step.bar })) : [];
+      showCursor(bar, tick, !picking && !!(guided || finished || travel || panning));
+      paintCue(notes, visible ? step : null);
+      hint = finished ? 'Geschafft. Du bist am Ende.' : travel && !step ? 'Der Zeiger läuft bis zur letzten Note.' : !guided ? 'Hier gibt es keine Spielstelle für den gewählten Bereich.'
+        : feedback === 'wrong' ? 'Lass die falsche Taste los und versuch’s noch mal.'
+        : feedback === 'early' ? (travel ? 'Zu früh. Warte, bis der Zeiger da ist.' : 'Jetzt: Schlag die markierten Tasten noch einmal an.')
+        : travel ? (pace === 'free' ? 'Du kannst auch vor dem Zeiger spielen.' : 'Spiel, wenn der Zeiger die Markierung erreicht.')
+        : step.pitches.length > 1 ? 'Jetzt: Spiel die markierten Noten gleichzeitig.' : 'Jetzt: Spiel die markierte Note.';
+      max = Math.max(1, practice.steps.length);
+      progress = practice.position;
+      count = `${progress} / ${practice.steps.length}`;
+    }
+    $('playbar').dataset.state = finished ? 'done' : feedback;
+    text($('hint'), picking ? 'Wähle die beiden Grenzen der Schleife.' : panning ? 'Position in der Notenzeile wählen.' : hint);
+    text($('last'), last ? `Zuletzt: ${last}` : '');
+    $('progress').setAttribute('aria-label', mode === 'tempo' ? 'Zeit im Übebereich' : 'Position im Übebereich');
+    $('progress').max = max;
+    $('progress').value = progress;
+    text($('count'), count);
+    paintLocator(bar);
+  }
+
+  function paintLocator(bar) {
+    const value = String(bar + 1);
+    if ($('bar-slider').value !== value) $('bar-slider').value = value;
+    if (document.activeElement !== $('bar-number') && $('bar-number').value !== value) $('bar-number').value = value;
+  }
+
+  function paintTransport() {
+    $('play').hidden = mode === 'wait';
+    $('play').disabled = !!picking;
+    $('tempo-tools').hidden = mode !== 'tempo';
+    $('pace-tools').hidden = mode !== 'wait';
+
+    text($('play-label'), running ? 'Pause' : 'Start');
+    $('play-icon').setAttribute('d', running ? 'M7 5v10m6-10v10' : 'm7 4 9 6-9 6Z');
+    text($('reset-label'), loop ? 'Zum Loop-Anfang' : 'Von vorn');
+  }
+
+  function reseedWait(bar, exact = false) {
+    cancelTravel();
+    waitRound = 0;
+    allowStartAhead = exact;
+    const steps = Piano.stepsFor(score, hand).filter(step => !loop || (step.bar >= loop.first && step.bar <= loop.last));
+    const tick = score.clock.toTick(atMs);
+    const index = steps.findIndex(step => exact ? step.raw + 0.00001 >= tick : step.bar >= bar);
+    practice = new Piano.Practice(steps, index < 0 ? steps.length : index);
+    if (!exact && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
+    waitTime = atMs;
+  }
+
+  function stop(parkWait = true) {
+    running = false;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    if (travel) {
+      cancelTravel();
+      if (parkWait && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
+      waitRound = 0;
+      waitTime = atMs;
+    }
+    paintTransport();
+  }
+
+  function seek(bar, alignWait = false, exact = false) {
+    cancelPan();
+    stop();
+    atMs = score.clock.toMs(score.bars[bar].rawStart);
+    reseedWait(bar, exact);
+    finished = false;
+    feedback = 'waiting';
+    showBar(!exact && (alignWait || view === 'scroll') && mode === 'wait' && target() ? target().bar : bar);
+    paint();
+  }
+
+  function sampleTempo(now) {
+    const pos = Piano.tempoFrame(now - origin, span, !!loop, tempoRate);
+    atMs = pos.ms;
+    finished = pos.ended;
+    showBar(Piano.barAt(score, score.clock.toTick(atMs)));
+  }
+
+  function frame(now) {
+    sampleTempo(now);
+    if (finished) stop(); else raf = requestAnimationFrame(frame);
+    paint();
+  }
+
+  $('play').addEventListener('click', () => {
+    if (running) { stop(); paint(); return; }
+    if (mode !== 'tempo' || picking) return;
+    cancelPan();
+    if (atMs < span.start || atMs >= span.end - 0.00001) atMs = span.start;
+    finished = false; feedback = 'waiting';
+    const now = performance.now();
+    origin = Piano.tempoOrigin(now, atMs, span, tempoRate);
+    running = true;
+    paintTransport();
+    frame(now);
+  });
+
+  for (const button of document.querySelectorAll('[data-rate]')) button.addEventListener('click', () => {
+    const next = Number(button.dataset.rate);
+    if (next === tempoRate || mode !== 'tempo') return;
+    if (running) {
+      const now = performance.now();
+      sampleTempo(now);
+      if (finished) stop();
+      else origin = Piano.tempoOrigin(now, atMs, span, next);
+    }
+    tempoRate = next;
+    for (const b of document.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed', String(b === button));
+    paint();
+  });
+
+  function paintRange() {
+    for (const measure of drawn.measures) {
+      const bar = Number(measure.dataset.bar);
+      measure.classList.toggle('is-loop', !!loop && bar >= loop.first && bar <= loop.last);
+      measure.classList.toggle('is-picked', picking?.first === bar);
+    }
+  }
+
+  function syncRange() {
+    span = Piano.spanFor(score, loop?.first ?? 0, loop?.last ?? score.bars.length - 1);
+    $('loop').setAttribute('aria-pressed', String(!!loop));
+    $('loop-tools').hidden = !loop;
+    $('loop-pick').setAttribute('aria-pressed', String(!!picking));
+    text($('loop-pick'), picking ? 'Auswahl abbrechen' : 'Im Notenblatt wählen');
+    if (loop) {
+      for (const [id, bar] of [['loop-from', loop.first], ['loop-to', loop.last]]) {
+        $(id).max = score.bars.length;
+        $(id).value = bar + 1;
+      }
+    }
+    text($('loop-message'), !picking ? (loop ? 'Der Bereich wird wiederholt.' : '')
+      : picking.first === null ? 'Tippe auf den ersten Takt.' : `Start: Takt ${picking.first + 1}. Tippe auf den letzten Takt.`);
+    paintTransport();
+    if (drawn) paintRange();
+  }
+
+  function setRange(a, b) {
+    loop = { first: Math.min(a, b), last: Math.max(a, b) };
+    picking = null;
+    syncRange();
+    seek(loop.first, true);
+  }
+  $('loop').addEventListener('click', () => {
+    if (!loop) { setRange(rowFirst(), rowLast()); return; }
+    const bar = currentBar();
+    loop = picking = null;
+    syncRange();
+    seek(bar, true);
+  });
+  function togglePick() {
+    stop();
+    picking = picking ? null : { first: null };
+    if (!picking) showBar(currentBar());
+    syncRange(); paint();
+  }
+  $('loop-pick').addEventListener('click', togglePick);
+  for (const [id, field] of [['loop-from', 'first'], ['loop-to', 'last']]) $(id).addEventListener('change', e => {
+    if (!loop) return;
+    const n = Number(e.target.value);
+    const bar = e.target.value && Number.isFinite(n) ? Math.min(score.bars.length - 1, Math.max(0, Math.trunc(n) - 1)) : loop[field];
+    if (field === 'first') setRange(bar, Math.max(bar, loop.last));
+    else setRange(Math.min(bar, loop.first), bar);
+  });
+
+  function openScore(name, parsed) {
+    const next = Piano.makeScore(parsed);
+    stop();
+    score = next;
+    stream = Engraver.stream(score);
+    fileName = name;
+    hand = 'both'; loop = picking = drawn = null;
+    atMs = 0; finished = false; feedback = 'waiting'; last = '';
+    timeline = Piano.makeTimeline(score, hand);
+    for (const button of document.querySelectorAll('[data-hand]')) button.setAttribute('aria-pressed', String(button.dataset.hand === hand));
+    $('piece-title').textContent = name || 'Fünf Finger';
+    const { num, den } = score.bars[0];
+    $('piece-meta').textContent = `${score.bars.length} ${score.bars.length === 1 ? 'Takt' : 'Takte'} · ${num}/${den}${name ? ' · vereinfachte Notation' : ' · zum Ausprobieren'}`;
+    $('demo').hidden = !name;
+    $('test-box').hidden = !!name;
+    $('file-error').hidden = true;
+    $('bar-slider').max = score.bars.length;
+    $('bar-slider').disabled = score.bars.length === 1;
+    $('bar-number').max = score.bars.length;
+    $('bar-number').value = 1;
+    text($('bar-total'), `/ ${score.bars.length}`);
+    drawKeyboard();
+    reseedWait(0);
+    syncRange();
+    layout(mode === 'wait' && target() ? target().bar : 0);
+    paint();
+  }
+
+  function cancelTravel() {
+    if (travelRaf) cancelAnimationFrame(travelRaf);
+    travel = null;
+    travelRaf = 0;
+    buffered = false;
+  }
+
+  function queueTravel() {
+    if (travelRaf) return;
+    travelRaf = requestAnimationFrame(now => {
+      travelRaf = 0;
+      updateTravel(now);
+      paint();
+    });
+  }
+
+  function waitAnswer(result, when) {
+    const wraps = result === 'done' && !!loop;
+    if (wraps) { practice.position = 0; waitRound++; }
+    if (result === 'advance' || wraps) {
+      allowStartAhead = false;
+      const next = score.clock.toMs(target().raw) + (loop ? waitRound * (span.end - span.start) : 0);
+      travel = Piano.followLeg(waitTime, next, loop ? span : null);
+      travelStart = when;
+      buffered = false;
+      feedback = 'waiting';
+      queueTravel();
+    } else if (result === 'done') {
+      allowStartAhead = false;
+      if (!travel) { feedback = 'done'; finished = true; }
+      buffered = false;
+    } else if (result && !(result === 'waiting' && feedback === 'early')) feedback = result;
+  }
+
+  function updateTravel(now) {
+    if (!travel) return 0;
+    const pos = Piano.waitFrame(now - travelStart, travel);
+    atMs = pos.ms;
+    waitTime = travel.to - pos.remaining;
+    if (pos.remaining > 0) {
+      showBar(Piano.barAt(score, score.clock.toTick(atMs)));
+      queueTravel();
+      return pos.remaining;
+    }
+    const due = travelStart + travel.duration;
+    const pending = buffered;
+    cancelTravel();
+    const step = target();
+    showBar(step ? step.bar : cursorBar());
+    if (!step) { feedback = 'done'; finished = true; return 0; }
+    if (pending) {
+      waitAnswer(practice.confirmBuffered(), due);
+      if (travel) return updateTravel(now);
+    }
+    return 0;
+  }
+
+  function receive(data, source) {
+    if (data.length < 3) return;
+    const fromMidi = source.startsWith('midi:');
+    if (fromMidi && midiChoice !== 'all' && source !== `midi:${midiChoice}`) return;
+    if (Piano.isMirroredMidi(midiRecent, data, source, performance.now())) return;
+    const kind = data[0] & 0xf0, channel = data[0] & 15, key = `${source}:${channel}:${data[1]}`;
+    if (kind === 0x90 && data[2] > 0) {
+      if (fromMidi) midiHeld.set(key, data[1]);
+    } else if (kind === 0x80 || kind === 0x90) midiHeld.delete(key);
+    else if (kind === 0xb0) {
+      if (data[1] === 120 || data[1] === 123) {
+        for (const item of midiHeld.keys()) if (item.startsWith(`${source}:${channel}:`)) midiHeld.delete(item);
+      }
+    } else return;
+    let result = null;
+    if (mode === 'wait' && !picking && !panning && target() && (travel || shown(target().bar) || (allowStartAhead && inScore(target().bar)))) {
+      const now = performance.now();
+      const remaining = updateTravel(now);
+      if (target()) {
+        result = practice.message(data, source, pace === 'free' || remaining === 0);
+        if (result === 'early') {
+          // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.
+          buffered = buffered || remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
+          feedback = buffered ? 'waiting' : 'early';
+        } else waitAnswer(result, now);
+      }
+    }
+    const current = target();
+    const expected = mode === 'wait' && !picking && !panning && current ? current.pitches : [];
+    const diag = Piano.midiDiagnostic(data, channel, expected, hand === 'both' ? ['left', 'right'] : [hand]);
+    if (kind === 0x90 && data[2] > 0) {
+      if (mode !== 'wait' || picking || panning) diag.reason = 'empfangen';
+      else if (result === 'advance' || result === 'done') diag.reason = 'angenommen';
+      else if (result === 'wrong') diag.reason = 'nicht erwartet';
+      else if (result === 'early') diag.reason = buffered ? 'erkannt · wartet auf den Einsatz' : 'noch zu früh';
+      else if (result === 'waiting' && diag.reason === 'erkannt') diag.reason = 'erkannt · Anschlag noch nicht vollständig';
+    }
+    if (kind === 0x90 && data[2] > 0) last = `${diag.label} · ${diag.reason}`;
+    paint();
+  }
+
+  function choosePage(to) {
+    if (to < 0 || to >= rows.length) return;
+    const bar = rows[to][0].bar.index;
+    if (picking) browseBar(bar);
+    else seek(bar);
+  }
+  function navigate(delta) {
+    if (view === 'page') { choosePage(page + delta); return; }
+    const bar = viewBar + delta;
+    if (bar < 0 || bar >= score.bars.length) return;
+    if (picking) browseBar(bar);
+    else seek(bar);
+  }
+  function browseBar(bar) {
+    cancelPan();
+    atMs = score.clock.toMs(score.bars[bar].rawStart);
+    showBar(bar); paint();
+  }
+  $('prev').addEventListener('click', () => navigate(-1));
+  $('next').addEventListener('click', () => navigate(1));
+  function jumpToBar(value) {
+    const bar = Piano.barNumber(value, score.bars.length);
+    if (bar === null) return;
+    if (picking) browseBar(bar);
+    else seek(bar, false, true);
+  }
+  $('bar-slider').addEventListener('input', e => jumpToBar(e.target.value));
+  function commitBarNumber(input) {
+    const bar = Piano.barNumber(input.value, score.bars.length);
+    input.value = (bar ?? (picking ? viewBar : cursorBar())) + 1;
+    if (bar !== null) jumpToBar(input.value);
+  }
+  let committingBar = false;
+  $('bar-number').addEventListener('change', e => {
+    if (!committingBar) commitBarNumber(e.currentTarget);
+  });
+  $('bar-number').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    committingBar = true;
+    commitBarNumber(e.currentTarget);
+    e.currentTarget.blur();
+    committingBar = false;
+  });
+  $('reset').addEventListener('click', () => { picking = null; syncRange(); seek(loop?.first ?? 0, true); });
+  function pickMeasure(e) {
+    const node = e.target.closest('[data-bar].measure-hit');
+    if (!node) return;
+    const bar = Number(node.dataset.bar);
+    if (!picking) seek(bar);
+    else if (picking.first === null) { picking.first = bar; syncRange(); }
+    else setRange(picking.first, bar);
+  }
+  let swipe = null, suppressTapUntil = 0;
+  elScore.addEventListener('pointerdown', e => {
+    suppressTapUntil = 0;
+    swipe = e.pointerType === 'touch' && e.isPrimary && e.target.closest('.can-swipe')
+      ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+  });
+  window.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch' && !e.isPrimary) swipe = null;
+  }, true);
+  window.addEventListener('pointercancel', e => { if (swipe?.id === e.pointerId) swipe = null; });
+  window.addEventListener('pointerup', e => {
+    if (swipe?.id !== e.pointerId) return;
+    const delta = Piano.swipeDirection(e.clientX - swipe.x, e.clientY - swipe.y);
+    swipe = null;
+    if (!delta) return;
+    suppressTapUntil = performance.now() + 450;
+    if (e.cancelable) e.preventDefault();
+    if (view === 'scroll' || picking) navigate(delta);
+    else {
+      const bar = cursorBar() + delta;
+      if (bar >= 0 && bar < score.bars.length) seek(bar);
+    }
+  });
+  elScore.addEventListener('click', e => {
+    if (e.detail !== 0 && (panning || performance.now() < suppressTapUntil)) { e.preventDefault(); return; }
+    pickMeasure(e);
+  });
+  elScore.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickMeasure(e); }
+  });
+  for (const button of document.querySelectorAll('[data-hand]')) button.addEventListener('click', () => {
+    if (hand === button.dataset.hand) return;
+    const bar = currentBar();
+    hand = button.dataset.hand;
+    for (const b of document.querySelectorAll('[data-hand]')) b.setAttribute('aria-pressed', String(b === button));
+    timeline = Piano.makeTimeline(score, hand);
+    reseedWait(bar);
+    feedback = 'waiting';
+    if (mode === 'wait') {
+      finished = false;
+      if (!picking && target()) { viewBar = target().bar; page = rowByBar[viewBar]; }
+    }
+    draw(); paint();
+  });
+  for (const button of document.querySelectorAll('[data-mode]')) button.addEventListener('click', () => {
+    if (mode === button.dataset.mode) return;
+    const bar = currentBar();
+    mode = button.dataset.mode;
+    picking = null;
+    for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b === button));
+    syncRange();
+    seek(loop && (bar < loop.first || bar > loop.last) ? loop.first : bar, true);
+  });
+  for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => {
+    if (view === button.dataset.view) return;
+    const bar = picking ? (view === 'scroll' ? viewBar : rowFirst()) : cursorBar();
+    view = button.dataset.view;
+    for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b === button));
+    layout(bar); paint();
+  });
+  for (const button of document.querySelectorAll('[data-pace]')) button.addEventListener('click', () => {
+    pace = button.dataset.pace;
+    feedback = 'waiting';
+    for (const b of document.querySelectorAll('[data-pace]')) b.setAttribute('aria-pressed', String(b === button));
+    text($('pace-info'), pace === 'free' ? 'Richtige Tasten zählen auch vor dem Zeiger.' : 'Der Zeiger gibt den Einsatz vor.');
+    paint();
+  });
+  $('choose').addEventListener('click', () => $('file').click());
+  $('demo').addEventListener('click', () => {
+    importing++;
+    $('choose').disabled = false;
+    openScore('', demo);
+  });
+  $('file').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const generation = ++importing;
+    $('choose').disabled = true;
+    $('file-error').hidden = true;
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (generation !== importing) return;
+      openScore(file.name.replace(/\.midi?$/i, '') || 'Unbenannt', Piano.readMidi(bytes));
+    } catch (error) {
+      if (generation === importing) {
+        $('file-error').textContent = `Datei nicht geöffnet: ${error.message}`;
+        $('file-error').hidden = false;
+      }
+    } finally { if (generation === importing) $('choose').disabled = false; }
+  });
+
+  function midiState(state, label, help = '') {
+    $('midi').dataset.state = state;
+    $('midi-label').textContent = label;
+    $('midi').title = label;
+    $('midi-help').hidden = !help;
+    $('midi-help').textContent = help;
+  }
+  function refreshMidiInputs() {
+    const list = [...ports.values()];
+    const picker = $('midi-picker');
+    if (!list.length) {
+      $('midi-box').hidden = true;
+      midiState('idle', 'Kein Keyboard', 'Schließ dein Keyboard per USB an und tippe erneut auf diese Schaltfläche.');
+      return;
+    }
+    if (midiChoice !== 'all' && !ports.has(midiChoice)) midiChoice = 'all';
+    const options = [new Option(`Alle Eingänge (${list.length})`, 'all'),
+      ...list.map(port => new Option(port.name || 'Unbenannter MIDI-Eingang', port.id))];
+    picker.replaceChildren(...options);
+    picker.value = midiChoice;
+    $('midi-box').hidden = false;
+    $('midi-detail').textContent = list.map((port, i) => `${i + 1}. ${port.name || 'Unbenannt'}${port.manufacturer ? ' – ' + port.manufacturer : ''}${port.state ? ` (${port.state})` : ''}`).join(' · ');
+    const chosen = midiChoice === 'all' ? null : ports.get(midiChoice);
+    if (chosen) midiState('connected', `${chosen.name || 'Keyboard'} verbunden`);
+    else if (list.length === 1) midiState('connected', `${list[0].name || 'Keyboard'} verbunden`);
+    else midiState('connected', `${list.length} MIDI-Eingänge verbunden`);
+  }
+  function syncInputs() {
+    const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));
+    midiRecent.length = 0;
+    for (const [id, port] of ports) if (inputs.get(id) !== port) {
+      port.onmidimessage = null;
+      ports.delete(id);
+      for (const key of midiHeld.keys()) if (key.startsWith(`midi:${id}:`)) midiHeld.delete(key);
+      practice.clearInput();
+      if (!finished) feedback = 'waiting';
+      paint();
+    }
+    for (const [id, port] of inputs) if (!ports.has(id)) {
+      port.onmidimessage = event => receive(event.data, `midi:${id}`);
+      ports.set(id, port);
+    }
+    refreshMidiInputs();
+  }
+  $('midi-picker').addEventListener('change', e => {
+    midiChoice = e.target.value;
+    midiHeld.clear();
+    midiRecent.length = 0;
+    practice.clearInput();
+    last = '';
+    if (!finished) feedback = 'waiting';
+    refreshMidiInputs();
+    paint();
+  });
+  $('midi').addEventListener('click', async () => {
+    if (connecting) return;
+    if (typeof navigator.requestMIDIAccess !== 'function') {
+      midiState('unavailable', 'Web MIDI nicht verfügbar', 'Auf dem iPad: Öffne die Adresse in MIDIWeb Browser statt in Safari. Tempo und Loop funktionieren auch ohne angeschlossenes Keyboard.');
+      return;
+    }
+    connecting = true;
+    $('midi').disabled = true;
+    try {
+      midiAccess ??= await navigator.requestMIDIAccess({ sysex: false });
+      midiAccess.onstatechange = syncInputs;
+      syncInputs();
+    } catch (error) {
+      const hint = error.name === 'NotAllowedError' || error.name === 'SecurityError'
+        ? 'Der Browser hat MIDI nicht freigegeben. Prüfe die Berechtigungen oder öffne die Seite in MIDIWeb Browser.'
+        : 'Keyboard nicht erreichbar. Prüfe die USB-Verbindung und versuch es erneut.';
+      midiState('unavailable', 'MIDI nicht verbunden', hint);
+    } finally { connecting = false; $('midi').disabled = false; }
+  });
+
+  const keyButtons = new Map();
+  function testKey(pitch, source, down) {
+    if (down) testHeld.set(source, pitch); else testHeld.delete(source);
+    keyButtons.get(pitch).classList.toggle('pressed', [...testHeld.values()].includes(pitch));
+    receive([down ? 0x90 : 0x80, pitch, down ? 96 : 0], source);
+  }
+  for (const [key, pitch] of testKeys) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    const shortcut = document.createElement('small');
+    shortcut.textContent = key.toUpperCase();
+    button.append(noteName(pitch), shortcut);
+    const release = e => {
+      if (testHeld.has(`touch:${e.pointerId}`)) testKey(pitch, `touch:${e.pointerId}`, false);
+    };
+    button.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || fileName) return;
+      button.setPointerCapture(e.pointerId);
+      testKey(pitch, `touch:${e.pointerId}`, true);
+    });
+    button.addEventListener('pointerup', release);
+    button.addEventListener('pointercancel', release);
+    button.addEventListener('lostpointercapture', release);
+    button.addEventListener('click', e => {
+      if (e.detail !== 0 || fileName) return;
+      testKey(pitch, `assist:${key}`, true); testKey(pitch, `assist:${key}`, false);
+    });
+    keyButtons.set(pitch, button);
+    $('test-keys').append(button);
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && picking) { togglePick(); return; }
+    const key = e.key.toLowerCase();
+    if (!$('test-box').open || fileName || !testKeys.has(key) || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,[contenteditable]')) return;
+    testKey(testKeys.get(key), `key:${key}`, true);
+  });
+  document.addEventListener('keyup', e => {
+    const key = e.key.toLowerCase(), source = `key:${key}`;
+    if (testHeld.has(source)) testKey(testHeld.get(source), source, false);
+  });
+  window.addEventListener('blur', () => {
+    testHeld.clear(); midiHeld.clear();
+    for (const button of keyButtons.values()) button.classList.remove('pressed');
+    practice.clearInput(); paint();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden || (!running && !travel)) return;
+    const wasTraveling = !!travel;
+    stop();
+    if (wasTraveling && target()) showBar(target().bar);
+    paint();
+  });
+
+  let width = elScore.clientWidth;
+  openScore('', demo);
+  function resize() {
+    if (width === elScore.clientWidth) return;
+    width = elScore.clientWidth;
+    const browsing = picking || (view === 'page' && mode === 'wait' && !travel);
+    layout(browsing ? (view === 'scroll' ? viewBar : rowFirst()) : cursorBar());
+    paint();
+  }
+  if (typeof ResizeObserver === 'function') {
+    let queued = 0;
+    new ResizeObserver(() => {
+      if (queued || width === elScore.clientWidth) return;
+      // Rebuild outside observer delivery; the new score may resize its own container.
+      queued = requestAnimationFrame(() => { queued = 0; resize(); });
+    }).observe(elScore);
+  } else window.addEventListener('resize', resize);
+})();

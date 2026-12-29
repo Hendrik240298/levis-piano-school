@@ -1,0 +1,91 @@
+# Levi's Piano School
+
+Ein schlankes Klavier-Übepult für den Browser: MIDI-Datei öffnen, Noten mitlesen und am Digitalpiano im eigenen Tempo üben. Alles läuft lokal auf dem Gerät – ohne Konto, Server oder Upload.
+
+![Levi's Piano School mit Mitlaufender Notenzeile, Klaviatur und Warte-Modus](docs/screenshot.png)
+
+## Was es kann
+
+- **MIDI öffnen:** `.mid`- und `.midi`-Dateien per Dateiauswahl laden. Die App liest das Originaltempo und Tempowechsel aus der Datei.
+- **Klaviatur und Notenblatt:** 61-Tasten-Ansicht, Notenzeile mit Violin- und Bassschlüssel, Einzelhand- oder Beidhand-Ansicht.
+- **Warten:** Der Zeiger zeigt die nächste Spielstelle. **Im Takt** läuft er im MIDI-Tempo zur Note und wartet dort; **Frei** akzeptiert auch frühere Anschläge.
+- **Legato und Akkorde:** Eine noch gehaltene vorige Taste blockiert die nächste Note nicht. Gemeinsame Töne eines Akkordwechsels dürfen liegen bleiben; wiederholte Noten brauchen einen neuen Anschlag.
+- **Tempo:** Wiedergabe mit 25 %, 50 %, 75 % oder 100 % des MIDI-Tempos, auch im Loop.
+- **Loop:** Taktbereich per Zahlenfeld oder direkt im Notenblatt wählen.
+- **Mitlaufende Zeile:** Der Zeiger bleibt mittig, die Noten laufen von rechts nach links. Wischen scrollt frei mit Schwung; der Taktregler und das Taktfeld springen direkt zu einem Takt. Die Ansicht **Zeilen** zeigt weiterhin klassische Zeilen mit Umbruch.
+- **MIDI-Eingang:** Verbindet Web-MIDI-fähige Keyboards. Mehrere Eingänge werden entdoppelt; im Fußbereich lässt sich ein einzelner Eingang wählen. Die Zeile „Zuletzt“ zeigt empfangene Note, Kanal und Annahmestatus.
+
+## Schnellstart
+
+Die fertige Seite liegt als einzelne, eigenständige Datei unter [`dist/index.html`](dist/index.html) und kann direkt geöffnet werden.
+
+Für Web MIDI am zuverlässigsten über `localhost` starten:
+
+```bash
+python3 -m http.server 8080 --directory dist
+```
+
+Dann <http://localhost:8080> im Browser öffnen.
+
+### Digitalpiano anschließen
+
+1. Digitalpiano per USB (oder MIDI-Interface) mit dem Gerät verbinden.
+2. In der App auf **MIDI verbinden** tippen und die MIDI-Freigabe des Browsers erlauben.
+3. Eine MIDI-Datei über **MIDI öffnen** auswählen oder die mitgelieferte Fingerübung nutzen.
+
+Auf dem iPad unterstützt Safari kein Web MIDI. Dort eine Web-MIDI-fähige Browser-App wie **MIDIWeb Browser** verwenden und darin die Seite öffnen. Wenn mehrere MIDI-Eingänge erscheinen, im Fußbereich unter **MIDI-Eingang** gezielt das Digitalpiano auswählen.
+
+Die Statuszeile unter den Noten zeigt zum Beispiel `C5 · Kanal 1 · angenommen` oder `wartet auf …`. Kommt dort trotz Tastendruck keine neue Note an, ist die MIDI-Verbindung oder der gewählte Eingang zu prüfen.
+
+## Bedienung
+
+| Bereich | Wirkung |
+| --- | --- |
+| **Warten / Tempo** | Warten stoppt an jeder Spielstelle; Tempo spielt die gewählte Passage automatisch ab. |
+| **Im Takt / Frei** | Bestimmt, ob eine Spielstelle erst am Zeiger oder schon vorher zählt. Standard: **Frei**. |
+| **Beide / Links / Rechts** | Filtert die sichtbaren Noten und die erwarteten Anschläge nach Hand. |
+| **Start / Pause** | Startet oder pausiert die Tempo-Wiedergabe. |
+| **25 %–100 %** | Wählt die Geschwindigkeit relativ zum MIDI-Tempo. |
+| **Loop** | Wiederholt einen Taktbereich; nach dem Wischen im Notenblatt pausiert die Wiedergabe. |
+| **Mitlaufend / Zeilen** | Wechselt zwischen durchlaufender Notenzeile und Seitenumbruch. |
+| **Taktregler / Taktfeld** | Springt direkt zu einem Takt. |
+| **Tastenanschlag** | Bei Akkorden alle erwarteten Tasten zusammen halten. Die vorige Note darf noch gehalten sein. |
+
+## Grenzen
+
+- Die App gibt **keinen Ton** aus; gespielt wird am Klavier.
+- Unterstützt werden Standard-MIDI-Dateien vom Typ 0 und 1 mit PPQ-Taktauflösung, bis 2 MB, 20.000 Noten, 1.500 Takte und 120.000 Notenabschnitte.
+- Die Notenschrift ist für die Übungsansicht vereinfacht. Vorzeichen werden als Kreuz oder Auflösungszeichen gezeigt, nicht als Schlüssel-Tonart; enharmonische Schreibweisen werden aus den MIDI-Tönen nicht abgeleitet. Takte mit übergebundenen Noten werden mit Haltebogen dargestellt.
+- Die Handaufteilung wird aus Spurnamen wie `Right`/`Left` abgeleitet und sonst anhand der Tonhöhe um C4 geschätzt. MIDI-Dateien selbst enthalten keine Handangabe.
+- Web MIDI benötigt einen geeigneten Browser. Safari unterstützt es nicht; Chrome, Edge und andere Chromium-basierte Browser sowie MIDIWeb Browser auf dem iPad können es bereitstellen.
+- Die MIDI-Datei bleibt vollständig im Browser und wird nicht an einen Server übertragen.
+
+## Entwicklung
+
+Voraussetzungen: Node.js 22 oder neuer, npm und Python 3 (nur für den optionalen lokalen Server).
+
+```bash
+npm ci        # Build-Abhängigkeiten installieren
+npm test      # Seite bauen und Tests ausführen
+npm run build # nur die eigenständige Seite in dist/index.html bauen
+npm run serve # lokal unter http://localhost:8080 ausliefern
+```
+
+Die Quelle liegt in `src/`:
+
+| Datei | Inhalt |
+| --- | --- |
+| `src/index.html` | HTML-Vorlage und Texte |
+| `src/styles.css` | Styling und responsive Ansichten |
+| `src/core.js` | MIDI-Parser, Notendauern, Tempo, Warte-/Tempo-Logik, Legato, MIDI-Diagnose |
+| `src/score.js` | Notensystem, Takt- und Zeilenlayout, Klaviatur |
+| `src/ui.js` | Browser-Steuerung, Touch/Scrollen, Web MIDI, Import, Diagnose |
+| `src/assets/` | Bravura-Schriftquelle und Lizenz für die reproduzierbare Glyphen-Erzeugung |
+| `scripts/build.mjs` | baut CSS, JS und Glyphen zu `dist/index.html` zusammen |
+| `tests/` | Node-Tests für Kernlogik und Build-Ausgabe |
+
+`dist/index.html` wird nicht von Hand bearbeitet, sondern mit `npm run build` erzeugt. Neue Oberflächentexte sind deutsch; die App ist als eigenständige Datei ohne externe Ressourcen verwendbar.
+
+## Lizenz
+
+Der Anwendungscode steht unter der [MIT-Lizenz](LICENSE). Die eingebetteten Notensymbol-Umrisse stammen aus der Schrift **Bravura 1.392** unter der SIL Open Font License 1.1; Details und Quellen stehen in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) und in der eingebauten Lizenz der erzeugten Seite.

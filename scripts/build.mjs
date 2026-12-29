@@ -1,0 +1,71 @@
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import opentype from 'opentype.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const src = path.join(root, 'src');
+const read = file => readFile(path.join(src, file), 'utf8');
+
+const glyphCodes = {
+  treble: 0xe050,
+  bass: 0xe062,
+  whole: 0xe0a2,
+  half: 0xe0a3,
+  black: 0xe0a4,
+  sharp: 0xe262,
+  natural: 0xe261,
+  flagUp1: 0xe240,
+  flagDown1: 0xe241,
+  flagUp2: 0xe242,
+  flagDown2: 0xe243,
+  flagUp3: 0xe244,
+  flagDown3: 0xe245,
+  rest32: 0xe4e3,
+  rest16: 0xe4e4,
+  rest8: 0xe4e5,
+  rest4: 0xe4e6,
+  rest2: 0xe4e7,
+  rest1: 0xe4e8,
+};
+for (let digit = 0; digit <= 9; digit++) glyphCodes[`digit${digit}`] = 0xe080 + digit;
+
+const fontBuffer = await readFile(path.join(src, 'assets', 'Bravura.otf'));
+const font = opentype.parse(fontBuffer.buffer.slice(fontBuffer.byteOffset, fontBuffer.byteOffset + fontBuffer.byteLength));
+const glyphs = {};
+for (const [name, code] of Object.entries(glyphCodes)) {
+  const glyph = font.charToGlyph(String.fromCodePoint(code));
+  if (!glyph.index) throw new Error(`Missing Bravura glyph: ${name} (U+${code.toString(16)})`);
+  const outline = glyph.getPath(0, 0, 40);
+  const { x1, x2 } = outline.getBoundingBox();
+  glyphs[name] = [Math.round(x1 * 100) / 100, Math.round(x2 * 100) / 100, outline.toPathData(2)];
+}
+
+const markers = {
+  '/* STYLES */': await read('styles.css'),
+  '/* CORE */': await read('core.js'),
+  '/* GLYPHS */': `\nconst GLYPHS = ${JSON.stringify(glyphs)};`,
+  '/* SCORE */': await read('score.js'),
+  '/* UI */': await read('ui.js'),
+};
+let html = await read('index.html');
+for (const [marker, content] of Object.entries(markers)) {
+  if (html.split(marker).length !== 2) throw new Error(`Expected exactly one template marker: ${marker}`);
+  html = html.replace(marker, () => `\n${content}`);
+}
+const license = (await read('assets/Bravura-LICENSE.txt')).replaceAll('--', '—');
+if (!license.includes('SIL OPEN FONT LICENSE')) throw new Error('Bravura license is missing');
+if (html.split('<!-- BRAVURA LICENSE -->').length !== 2) throw new Error('Missing license marker');
+html = html.replace('<!-- BRAVURA LICENSE -->', () => `<!-- Music symbol outlines from Bravura 1.392.\n${license}\n-->`);
+
+if (/\/\* (STYLES|CORE|GLYPHS|SCORE|UI) \*\//.test(html) || /Prototyp/i.test(html)) {
+  throw new Error('Unresolved template content in the built page');
+}
+if (/<script[^>]+\bsrc=|<link[^>]+rel=["']stylesheet["']/i.test(html)) {
+  throw new Error('The published page must remain a self-contained single file');
+}
+
+await mkdir(path.join(root, 'dist'), { recursive: true });
+const destination = path.join(root, 'dist', 'index.html');
+await writeFile(destination, html, 'utf8');
+console.log(`Built ${path.relative(root, destination)} (${Buffer.byteLength(html)} bytes)`);
