@@ -20,15 +20,18 @@
   const clockLabel = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
   const testKeys = new Map([['q', 48], ['w', 55], ['a', 60], ['s', 62], ['d', 64], ['f', 65], ['g', 67]]);
   const blackKeys = new Set([1, 3, 6, 8, 10]);
-  const ports = new Map(), testHeld = new Map(), midiHeld = new Map(), keys = new Map();
-  const midiRecent = [];
+  const ports = new Map(), testHeld = new Map(), keys = new Map();
+  const midiNotes = new Piano.MidiNotes();
   let midiChoice = 'all';
   const elScore = $('score');
+  const hosted = document.documentElement.dataset.hosted === '1';
+  const main = elScore.closest('main');
+  const practiceActive = () => !hosted || main.classList.contains('hosted-practice');
   let score, practice, timeline, fileName, importing = 0;
   let hand = 'both', mode = 'wait', page = 0, finished = false, feedback = 'waiting', last = '';
   let rows = [], rowByBar = [], viewWidth = 0, drawn;
   let view = 'scroll', pace = 'free', viewBar = 0, stream;
-  let panning = false, panTimer = 0, allowStartAhead = false;
+  let panning = false, panTimer = 0;
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
   let tempoRate = 1;
@@ -38,8 +41,8 @@
   let midiAccess = null, connecting = false;
   let lastKeys = '', lastCue = '';
   const target = () => practice.steps[practice.position];
+  const canMatch = () => !picking && !panning && !!target();
   const shown = bar => view === 'scroll' ? bar === viewBar : rowByBar[bar] === page;
-  const inScore = bar => view === 'scroll' ? drawn.anchors.has(bar) : shown(bar);
   const cursorBar = () => Piano.barAt(score, score.clock.toTick(atMs));
   const currentBar = () => mode === 'wait' && target() ? target().bar : Piano.barAt(score, score.clock.toTick(atMs));
   const rowFirst = () => rows[page][0].bar.index;
@@ -68,7 +71,7 @@
 
   function showKeys(notes) {
     const pitches = [...new Set(notes.map(note => note.pitch))].sort((a, b) => a - b);
-    const down = new Set([...midiHeld.values(), ...testHeld.values()]);
+    const down = new Set([...midiNotes.heldPitches(), ...testHeld.values()]);
     const signature = `${pitches.join(',')}:${[...down].join(',')}`;
     if (signature === lastKeys) return;
     lastKeys = signature;
@@ -176,7 +179,7 @@
   }
 
   function readPan(e) {
-    if (e.currentTarget !== drawn.scroller) return;
+    if (!practiceActive() || e.currentTarget !== drawn.scroller) return;
     const left = drawn.scroller.scrollLeft;
     if (!panning && Math.abs(left - drawn.programLeft) < 0.5) return;
     if (!panning) {
@@ -259,8 +262,8 @@
       count = `${clockLabel(progress)} / ${clockLabel(max)}`;
     } else {
       const step = target();
-      const visible = !picking && !panning && step && inScore(step.bar);
-      const guided = !picking && !panning && step && (visible || travel || allowStartAhead);
+      const guided = canMatch();
+      const visible = guided && drawn.anchors.has(step.bar);
       const notes = guided ? step.notes.filter(n => hand === 'both' || n.hand === hand).map(n => ({ ...n, tick: step.tick, bar: step.bar })) : [];
       showCursor(bar, tick, !picking && !!(guided || finished || travel || panning));
       paintCue(notes, visible ? step : null);
@@ -303,13 +306,18 @@
   function reseedWait(bar, exact = false) {
     cancelTravel();
     waitRound = 0;
-    allowStartAhead = exact;
     const steps = Piano.stepsFor(score, hand).filter(step => !loop || (step.bar >= loop.first && step.bar <= loop.last));
     const tick = score.clock.toTick(atMs);
-    const index = steps.findIndex(step => exact ? step.raw + 0.00001 >= tick : step.bar >= bar);
+    let index = steps.findIndex(step => exact ? step.raw + 0.00001 >= tick : step.bar >= bar);
+    if (exact && mode === 'wait' && index < 0 && steps.length && loop && atMs < span.end) {
+      // The trailing rest belongs to this loop; the next attack belongs to its next round.
+      index = 0;
+      waitRound = 1;
+    }
     practice = new Piano.Practice(steps, index < 0 ? steps.length : index);
     if (!exact && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
     waitTime = atMs;
+    if (exact && mode === 'wait' && target() && (waitRound || tick + 0.00001 < target().raw)) followTarget(performance.now());
   }
 
   function stop(parkWait = true) {
@@ -443,7 +451,7 @@
     $('piece-title').textContent = name || 'Fünf Finger';
     const { num, den } = score.bars[0];
     $('piece-meta').textContent = `${score.bars.length} ${score.bars.length === 1 ? 'Takt' : 'Takte'} · ${num}/${den}${name ? ' · vereinfachte Notation' : ' · zum Ausprobieren'}`;
-    $('demo').hidden = !name || document.documentElement.dataset.hosted === '1';
+    $('demo').hidden = !name || hosted;
     $('test-box').hidden = !!name;
     $('file-error').hidden = true;
     $('bar-slider').max = score.bars.length;
@@ -474,19 +482,21 @@
     });
   }
 
+  function followTarget(when) {
+    const next = score.clock.toMs(target().raw) + (loop ? waitRound * (span.end - span.start) : 0);
+    travel = Piano.followLeg(waitTime, next, loop ? span : null);
+    travelStart = when;
+    buffered = false;
+    queueTravel();
+  }
+
   function waitAnswer(result, when) {
     const wraps = result === 'done' && !!loop;
     if (wraps) { practice.position = 0; waitRound++; }
     if (result === 'advance' || wraps) {
-      allowStartAhead = false;
-      const next = score.clock.toMs(target().raw) + (loop ? waitRound * (span.end - span.start) : 0);
-      travel = Piano.followLeg(waitTime, next, loop ? span : null);
-      travelStart = when;
-      buffered = false;
+      followTarget(when);
       feedback = 'waiting';
-      queueTravel();
     } else if (result === 'done') {
-      allowStartAhead = false;
       if (!travel) { feedback = 'done'; finished = true; }
       buffered = false;
     } else if (result && !(result === 'waiting' && feedback === 'early')) feedback = result;
@@ -516,25 +526,18 @@
   }
 
   function receive(data, source) {
-    if (data.length < 3) return;
+    if (!practiceActive() || data.length < 3) return;
     const fromMidi = source.startsWith('midi:');
     if (fromMidi && midiChoice !== 'all' && source !== `midi:${midiChoice}`) return;
-    if (Piano.isMirroredMidi(midiRecent, data, source, performance.now())) return;
-    const kind = data[0] & 0xf0, channel = data[0] & 15, key = `${source}:${channel}:${data[1]}`;
-    if (kind === 0x90 && data[2] > 0) {
-      if (fromMidi) midiHeld.set(key, data[1]);
-    } else if (kind === 0x80 || kind === 0x90) midiHeld.delete(key);
-    else if (kind === 0xb0) {
-      if (data[1] === 120 || data[1] === 123) {
-        for (const item of midiHeld.keys()) if (item.startsWith(`${source}:${channel}:`)) midiHeld.delete(item);
-      }
-    } else return;
+    const now = performance.now();
+    const events = fromMidi ? midiNotes.route(data, source, now) : [{ data, source }];
+    if (!events.length) return;
+    const kind = data[0] & 0xf0, channel = data[0] & 15;
     let result = null;
-    if (mode === 'wait' && !picking && !panning && target() && (travel || shown(target().bar) || (allowStartAhead && inScore(target().bar)))) {
-      const now = performance.now();
+    if (mode === 'wait' && canMatch()) {
       const remaining = updateTravel(now);
-      if (target()) {
-        result = practice.message(data, source, pace === 'free' || remaining === 0);
+      for (const event of events) if (target()) {
+        result = practice.message(event.data, event.source, pace === 'free' || remaining === 0);
         if (result === 'early') {
           // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.
           buffered = buffered || remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
@@ -542,8 +545,7 @@
         } else waitAnswer(result, now);
       }
     }
-    const current = target();
-    const expected = mode === 'wait' && !picking && !panning && current ? current.pitches : [];
+    const expected = mode === 'wait' && canMatch() ? target().pitches : [];
     const diag = Piano.midiDiagnostic(data, channel, expected, hand === 'both' ? ['left', 'right'] : [hand]);
     if (kind === 0x90 && data[2] > 0) {
       if (mode !== 'wait' || picking || panning) diag.reason = 'empfangen';
@@ -677,19 +679,25 @@
     paint();
   });
   $('choose').addEventListener('click', () => $('file').click());
-  document.addEventListener('piano:open-score', e => {
-    const generation = ++importing;
-    $('choose').disabled = true;
-    $('file-error').hidden = true;
-    try {
-      const bytes = e.detail.bytes;
-      if (bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
-      openScore(e.detail.name, Piano.readMidi(bytes));
-    } catch (error) {
-      $('file-error').textContent = `Datei nicht geöffnet: ${error.message}`;
-      $('file-error').hidden = false;
-    } finally { if (generation === importing) $('choose').disabled = false; }
-  });
+  if (hosted) {
+    document.addEventListener('piano:open-score', ({ detail }) => {
+      try {
+        if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
+        width = elScore.clientWidth; // Reflow when the catalogue reveals practice, even at the previous width.
+        openScore(detail.name, Piano.readMidi(detail.bytes));
+        detail.result = { ok: true };
+      } catch (error) { detail.result = { ok: false, error: error.message }; }
+    });
+    document.addEventListener('piano:close-score', () => {
+      stop();
+      cancelPan();
+      midiNotes.clear();
+      score = practice = timeline = stream = drawn = null;
+      $('piece-title').textContent = '';
+      $('piece-meta').textContent = '';
+      elScore.replaceChildren();
+    });
+  }
   $('demo').addEventListener('click', () => {
     importing++;
     $('choose').disabled = false;
@@ -744,14 +752,19 @@
   }
   function syncInputs() {
     const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));
-    midiRecent.length = 0;
+    let removed = false;
     for (const [id, port] of ports) if (inputs.get(id) !== port) {
       port.onmidimessage = null;
       ports.delete(id);
-      for (const key of midiHeld.keys()) if (key.startsWith(`midi:${id}:`)) midiHeld.delete(key);
-      practice.clearInput();
-      if (!finished) feedback = 'waiting';
-      paint();
+      removed = true;
+    }
+    if (removed) {
+      midiNotes.clear();
+      if (practiceActive()) {
+        practice.clearInput();
+        if (!finished) feedback = 'waiting';
+        paint();
+      }
     }
     for (const [id, port] of inputs) if (!ports.has(id)) {
       port.onmidimessage = event => receive(event.data, `midi:${id}`);
@@ -761,13 +774,12 @@
   }
   $('midi-picker').addEventListener('change', e => {
     midiChoice = e.target.value;
-    midiHeld.clear();
-    midiRecent.length = 0;
-    practice.clearInput();
+    midiNotes.clear();
+    practice?.clearInput();
     last = '';
     if (!finished) feedback = 'waiting';
     refreshMidiInputs();
-    paint();
+    if (practiceActive()) paint();
   });
   $('midi').addEventListener('click', async () => {
     if (connecting) return;
@@ -820,6 +832,7 @@
     $('test-keys').append(button);
   }
   document.addEventListener('keydown', e => {
+    if (!practiceActive()) return;
     if (e.key === 'Escape' && picking) { togglePick(); return; }
     const key = e.key.toLowerCase();
     if (!$('test-box').open || fileName || !testKeys.has(key) || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,[contenteditable]')) return;
@@ -830,9 +843,9 @@
     if (testHeld.has(source)) testKey(testHeld.get(source), source, false);
   });
   window.addEventListener('blur', () => {
-    testHeld.clear(); midiHeld.clear();
+    testHeld.clear(); midiNotes.clear();
     for (const button of keyButtons.values()) button.classList.remove('pressed');
-    practice.clearInput(); paint();
+    if (practiceActive()) { practice.clearInput(); paint(); }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden || (!running && !travel)) return;
@@ -843,9 +856,9 @@
   });
 
   let width = elScore.clientWidth;
-  openScore('', demo);
+  if (!hosted) openScore('', demo);
   function resize() {
-    if (width === elScore.clientWidth) return;
+    if (!practiceActive() || width === elScore.clientWidth) return;
     width = elScore.clientWidth;
     const browsing = picking || (view === 'page' && mode === 'wait' && !travel);
     layout(browsing ? (view === 'scroll' ? viewBar : rowFirst()) : cursorBar());

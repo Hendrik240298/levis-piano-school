@@ -1,23 +1,23 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync, existsSync } = require('node:fs');
+const { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, renameSync, readdirSync } = require('node:fs');
+const { createHash, randomBytes } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 
 const ADMIN_KEY = 'test-admin-key-0123456789-abcdefghijklmnop';
 const OTHER_KEY = 'test-other-key-0123456789-qrstuvwxyz';
 
-async function startServer() {
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'levis-server-'));
+async function startServer({ dataDir = mkdtempSync(path.join(tmpdir(), 'levis-server-')), ...options } = {}) {
   const { createServer } = await import('../server/server.mjs');
-  const server = createServer({ dataDir });
+  const server = createServer({ dataDir, allowSetup: 'true', ...options });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
     base, dataDir,
-    async stop() {
+    async stop({ keep = false } = {}) {
       await new Promise(resolve => server.close(resolve));
-      rmSync(dataDir, { recursive: true, force: true });
+      if (!keep) rmSync(dataDir, { recursive: true, force: true });
     },
   };
 }
@@ -37,7 +37,7 @@ function client(base) {
     }
     return res;
   };
-  return { call };
+  return { call, get cookie() { return cookie; }, set cookie(value) { cookie = value; } };
 }
 
 function multipart(filename, bytes) {
@@ -60,6 +60,8 @@ test('server: setup, login lockout, and invite-only registration', async () => {
     const page = await admin.call('GET', '/');
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type'), /text\/html/);
+    assert.match(await page.text(), /<html lang="de" data-hosted="1">/);
+    assert.doesNotMatch(readFileSync(path.join(__dirname, '../dist/index.html'), 'utf8'), /<html[^>]+data-hosted/);
 
     // Unauthenticated catalogue access is denied.
     assert.equal((await admin.call('GET', '/api/music')).status, 401);
@@ -104,11 +106,88 @@ test('server: setup, login lockout, and invite-only registration', async () => {
 
     // Users.json stores hashes, never keys.
     const users = JSON.parse(readFileSync(path.join(dataDir, 'users.json'), 'utf8'));
-    assert.ok(users.Hendrik.keyHash.length === 64);
+    assert.ok(users.users.Hendrik.keyHash.length === 64);
     assert.ok(!readFileSync(path.join(dataDir, 'users.json'), 'utf8').includes(ADMIN_KEY));
   } finally {
     await stop();
   }
+});
+
+test('readiness requires an initialized site or explicit setup opt-in', async () => {
+  const { base, stop } = await startServer({ allowSetup: 'false' });
+  try {
+    const user = client(base);
+    const health = await user.call('GET', '/api/health');
+    assert.equal(health.status, 503);
+    assert.deepEqual(await health.json(), { ok: false });
+    assert.equal((await (await user.call('GET', '/api/session')).json()).setup, false);
+    assert.equal((await user.call('POST', '/api/setup', { json: { username: 'Admin', key: ADMIN_KEY } })).status, 403);
+  } finally { await stop(); }
+});
+
+test('readiness becomes unavailable when persistent storage disappears', async () => {
+  const { base, dataDir, stop } = await startServer();
+  const musicDir = path.join(dataDir, 'music');
+  try {
+    const user = client(base);
+    const health = await user.call('GET', '/api/health');
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true });
+    renameSync(musicDir, `${musicDir}.saved`);
+    assert.equal((await user.call('GET', '/api/health')).status, 503);
+    renameSync(`${musicDir}.saved`, musicDir);
+    assert.equal((await user.call('GET', '/api/health')).status, 200);
+  } finally { await stop(); }
+});
+
+test('readiness and setup fail closed when a bootstrapped session key disappears', async () => {
+  const { base, dataDir, stop } = await startServer();
+  try {
+    const user = client(base);
+    assert.equal((await user.call('GET', '/api/health')).status, 200);
+    renameSync(path.join(dataDir, 'session.key'), path.join(dataDir, 'session.key.saved'));
+    assert.equal((await user.call('GET', '/api/health')).status, 503);
+    assert.equal((await user.call('POST', '/api/setup', { json: { username: 'Admin', key: ADMIN_KEY } })).status, 503);
+    assert.equal(existsSync(path.join(dataDir, 'users.json')), false);
+    renameSync(path.join(dataDir, 'session.key.saved'), path.join(dataDir, 'session.key'));
+    await setup(base);
+  } finally { await stop(); }
+});
+
+test('readiness rejects invalid persistent files without changing them', async () => {
+  for (const [file, contents] of [['users.json', '{'], ['invites.json', '[]'], ['music.json', '{}'], ['plays.json', '[{}]'], ['session.key', 'not-base64url']]) {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'levis-server-'));
+    writeFileSync(path.join(dataDir, file), contents);
+    const { base, stop } = await startServer({ dataDir });
+    try {
+      const user = client(base);
+      assert.equal((await user.call('GET', '/api/health')).status, 503, file);
+      assert.equal((await user.call('GET', '/api/session')).status, 503, file);
+      assert.equal(readFileSync(path.join(dataDir, file), 'utf8'), contents);
+    } finally { await stop(); }
+  }
+});
+
+test('JSON write failures leave the published snapshot untouched', async () => {
+  const { JsonStore } = await import('../server/store.mjs');
+  const dir = mkdtempSync(path.join(tmpdir(), 'levis-json-'));
+  try {
+    const file = path.join(dir, 'store.json');
+    const store = new JsonStore(file, []);
+    await store.update(list => { list.push('original'); });
+    await assert.rejects(store.update(list => {
+      list.push('rejected');
+      renameSync(file, `${file}.saved`);
+      mkdirSync(file);
+    }));
+    assert.deepEqual(await store.load(), ['original']);
+    assert.deepEqual(JSON.parse(readFileSync(`${file}.saved`, 'utf8')), ['original']);
+    assert.deepEqual(readdirSync(dir).sort(), ['store.json', 'store.json.saved']);
+    rmSync(file, { recursive: true });
+    renameSync(`${file}.saved`, file);
+    await store.update(list => { list.push('retry'); });
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), ['original', 'retry']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('server: shared catalogue with uploads, downloads and deletes', async () => {
@@ -127,7 +206,7 @@ test('server: shared catalogue with uploads, downloads and deletes', async () =>
     const entry = await upload.json();
     assert.equal(entry.kind, 'midi');
     assert.equal(entry.name, 'Übung');
-    assert.match(entry.id, /^[a-f0-9]{12}$/);
+    assert.match(entry.id, /^[a-f0-9]{24}$/);
 
     const catalogue = await (await levi.call('GET', '/api/music')).json();
     assert.equal(catalogue.length, 1);
@@ -224,6 +303,251 @@ test('server: plays feed the personal recently-played list', async () => {
   } finally {
     await stop();
   }
+});
+
+const TEST_MIDI = Buffer.from('4d546864000000060000000100604d54726b0000000c00903c4060803c0000ff2f00', 'hex');
+async function setup(base) {
+  const admin = client(base);
+  assert.equal((await admin.call('POST', '/api/setup', { json: { username: 'Admin', key: ADMIN_KEY } })).status, 200);
+  return admin;
+}
+async function invite(admin) {
+  const response = await admin.call('POST', '/api/admin/invites', { json: {} });
+  assert.equal(response.status, 200);
+  return (await response.json()).key;
+}
+async function register(base, username, key) {
+  const user = client(base);
+  assert.equal((await user.call('POST', '/api/register', { json: { username, key } })).status, 200);
+  return user;
+}
+async function upload(user, name = 'Test.mid', bytes = TEST_MIDI) {
+  const response = await user.call('POST', '/api/music', multipart(name, bytes));
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test('alpha files migrate automatically with existing cookies, invites and catalogue intact', async () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'levis-alpha-'));
+  const put = (file, value) => writeFileSync(path.join(dataDir, file), JSON.stringify(value));
+  const keyHash = key => createHash('sha256').update(key).digest('hex');
+  const secret = randomBytes(32);
+  const { createHmac } = require('node:crypto');
+  const created = '2026-03-01T10:00:00.000Z';
+  const uploadedAt = '2026-03-02T10:00:00.000Z';
+  const id = 'abcdef123456';
+  const ver = 'ffaabb12';
+  put('users.json', { Admin: { keyHash: keyHash(ADMIN_KEY), ver, role: 'admin', created, createdBy: null } });
+  put('invites.json', { [keyHash(OTHER_KEY)]: { note: 'alpha invite', created, createdBy: 'Admin', usedBy: null } });
+  put('music.json', [{ id, ext: 'mid', kind: 'midi', bytes: TEST_MIDI.length, name: 'Alpha', uploadedBy: 'Admin', uploadedAt }]);
+  put('plays.json', [{ user: 'Admin', id, at: uploadedAt }]);
+  mkdirSync(path.join(dataDir, 'music'));
+  writeFileSync(path.join(dataDir, 'music', `${id}.mid`), TEST_MIDI);
+  writeFileSync(path.join(dataDir, 'session.key'), `${secret.toString('base64url')}\n`);
+  const payload = Buffer.from(JSON.stringify({ u: 'Admin', v: ver, exp: Date.now() + 60_000 }));
+  const oldCookie = `s=${payload.toString('base64url')}.${createHmac('sha256', secret).update(payload).digest('base64url')}`;
+  let server = await startServer({ dataDir, allowSetup: 'false' });
+  try {
+    const admin = client(server.base);
+    admin.cookie = oldCookie;
+    assert.equal((await admin.call('GET', '/api/health')).status, 200);
+    assert.equal((await (await admin.call('GET', '/api/session')).json()).username, 'Admin');
+    assert.equal((await (await admin.call('GET', '/api/recent')).json())[0].id, id);
+    assert.equal((await admin.call('GET', `/api/music/${id}/file`)).status, 200);
+    await register(server.base, 'Léa Schülerin', OTHER_KEY);
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir, allowSetup: 'false' });
+    const restarted = client(server.base);
+    restarted.cookie = oldCookie;
+    assert.equal((await (await restarted.call('GET', '/api/session')).json()).authed, true);
+    const invites = await (await restarted.call('GET', '/api/admin/invites')).json();
+    assert.equal(invites[0].usedBy, 'Léa Schülerin');
+    assert.equal(JSON.parse(readFileSync(path.join(dataDir, 'invites.json'), 'utf8'))[keyHash(OTHER_KEY)].usedBy, null);
+    assert.equal(readFileSync(path.join(dataDir, 'session.key'), 'utf8'), `${secret.toString('base64url')}\n`);
+  } finally { await server.stop(); }
+});
+
+test('a rejected account write leaves both the user and invitation unmodified', async () => {
+  const { base, dataDir, stop } = await startServer();
+  try {
+    const admin = await setup(base);
+    const key = await invite(admin);
+    const file = path.join(dataDir, 'users.json');
+    const before = readFileSync(file, 'utf8');
+    renameSync(file, `${file}.saved`);
+    mkdirSync(file);
+    const response = await client(base).call('POST', '/api/register', { json: { username: 'Levi', key } });
+    assert.equal(response.status, 500);
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(readFileSync(`${file}.saved`, 'utf8'), before);
+    rmSync(file, { recursive: true });
+    renameSync(`${file}.saved`, file);
+    const users = await (await admin.call('GET', '/api/admin/users')).json();
+    const invites = await (await admin.call('GET', '/api/admin/invites')).json();
+    assert.deepEqual(users.map(user => user.username), ['Admin']);
+    assert.equal(invites[0].usedBy, null);
+    await register(base, 'Levi', key);
+  } finally { await stop(); }
+});
+
+test('simultaneous setup and registration each commit just once', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const clients = [client(base), client(base)];
+    const requests = await Promise.all(clients.map((user, n) => user.call('POST', '/api/setup', { json: { username: `Admin ${n}`, key: ADMIN_KEY } })));
+    assert.deepEqual(requests.map(res => res.status).sort(), [200, 409]);
+    const admin = clients[requests.findIndex(res => res.status === 200)];
+    const key = await invite(admin);
+    const registrations = await Promise.all([0, 1].map(n => client(base).call('POST', '/api/register', { json: { username: `Levi ${n}`, key } })));
+    assert.deepEqual(registrations.map(res => res.status).sort(), [200, 403]);
+  } finally { await stop(); }
+});
+
+test('admin routes accept encoded names without moving media or history to a new account', async () => {
+  const { base, stop } = await startServer();
+  const username = 'Léa Schülerin';
+  const route = `/api/admin/users/${encodeURIComponent(username)}`;
+  try {
+    const admin = await setup(base);
+    const first = await register(base, username, await invite(admin));
+    const piece = await upload(first);
+    await first.call('POST', '/api/plays', { json: { id: piece.id } });
+    assert.equal((await admin.call('POST', `${route}/reset-key`)).status, 200);
+    assert.equal((await admin.call('DELETE', route)).status, 200);
+    const later = await register(base, username, await invite(admin));
+    assert.equal((await (await later.call('GET', '/api/music')).json())[0].canDelete, false);
+    assert.deepEqual(await (await later.call('GET', '/api/recent')).json(), []);
+    assert.equal((await later.call('DELETE', `/api/music/${piece.id}`)).status, 403);
+  } finally { await stop(); }
+});
+
+test('suffix, open-ended, HEAD and unsatisfiable media ranges', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const admin = await setup(base);
+    const { id } = await upload(admin);
+    const route = `/api/music/${id}/file`;
+    const total = TEST_MIDI.length;
+    for (const [range, start, end] of [['bytes=-3', total - 3, total - 1], ['bytes=2-', 2, total - 1], ['bytes=-999', 0, total - 1]]) {
+      const response = await admin.call('GET', route, { headers: { range } });
+      assert.equal(response.status, 206);
+      assert.equal(response.headers.get('content-range'), `bytes ${start}-${end}/${total}`);
+      assert.equal(response.headers.get('content-length'), String(end - start + 1));
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), TEST_MIDI.subarray(start, end + 1));
+    }
+    const invalid = await admin.call('GET', route, { headers: { range: `bytes=${total}-` } });
+    assert.equal(invalid.status, 416);
+    assert.equal(invalid.headers.get('content-range'), `bytes */${total}`);
+    const head = await admin.call('HEAD', route);
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get('content-length'), String(total));
+    assert.equal(await head.text(), '');
+  } finally { await stop(); }
+});
+
+test('media quota is shared and deletion releases capacity', async () => {
+  const { base, dataDir, stop } = await startServer({ maxMediaBytes: TEST_MIDI.length });
+  try {
+    const admin = await setup(base);
+    const results = await Promise.all(['One.mid', 'Two.mid'].map(file => admin.call('POST', '/api/music', multipart(file, TEST_MIDI))));
+    assert.deepEqual(results.map(res => res.status).sort(), [200, 413]);
+    const files = path.join(dataDir, 'music');
+    assert.equal(readdirSync(files).length, 1);
+    const { id } = await results.find(res => res.status === 200).json();
+    assert.equal((await admin.call('DELETE', `/api/music/${id}`)).status, 200);
+    assert.deepEqual(readdirSync(files), []);
+    await upload(admin);
+  } finally { await stop(); }
+});
+
+test('startup recovers interrupted media writes and does not erase alpha orphan files', async () => {
+  let server = await startServer({ maxMediaFiles: 2 });
+  const { dataDir } = server;
+  try {
+    const admin = await setup(server.base);
+    const { id } = await upload(admin);
+    await server.stop({ keep: true });
+    const dir = path.join(dataDir, 'music');
+    renameSync(path.join(dir, `${id}.mid`), path.join(dir, `.${id}.mid.delete`));
+    writeFileSync(path.join(dir, '.abcdabcdabcd.mid.delete'), TEST_MIDI);
+    writeFileSync(path.join(dir, 'aabbccddeeffaabbccddeeff.mid'), TEST_MIDI);
+    writeFileSync(path.join(dir, 'abcdabcdabcd.mid'), TEST_MIDI);
+    server = await startServer({ dataDir, allowSetup: 'false', maxMediaFiles: 2 });
+    const restarted = client(server.base);
+    restarted.cookie = admin.cookie;
+    assert.equal((await restarted.call('GET', '/api/health')).status, 200);
+    assert.equal((await restarted.call('GET', `/api/music/${id}/file`)).status, 200);
+    assert.deepEqual(readdirSync(dir).sort(), [`${id}.mid`, 'abcdabcdabcd.mid'].sort());
+    assert.equal((await restarted.call('POST', '/api/music', multipart('Two.mid', TEST_MIDI))).status, 413);
+    renameSync(path.join(dir, `${id}.mid`), path.join(dir, 'moved.mid'));
+    assert.equal((await restarted.call('GET', '/api/health')).status, 503);
+  } finally { await server.stop(); }
+});
+
+test('health and session fail closed on replaced or unreadable account state', async () => {
+  const { base, dataDir, stop } = await startServer();
+  try {
+    const admin = await setup(base);
+    const file = path.join(dataDir, 'users.json');
+    renameSync(file, `${file}.saved`);
+    writeFileSync(file, '{}');
+    assert.equal((await admin.call('GET', '/api/health')).status, 503);
+    assert.equal((await admin.call('GET', '/api/session')).status, 500);
+    renameSync(`${file}.saved`, file);
+    assert.equal((await admin.call('GET', '/api/health')).status, 200);
+  } finally { await stop(); }
+});
+
+test('media index write failure does not remove a referenced file or publish a rejected upload', async () => {
+  const { base, dataDir, stop } = await startServer();
+  try {
+    const admin = await setup(base);
+    const { id } = await upload(admin);
+    const index = path.join(dataDir, 'music.json');
+    const files = path.join(dataDir, 'music');
+    renameSync(index, `${index}.saved`);
+    mkdirSync(index);
+    assert.equal((await admin.call('DELETE', `/api/music/${id}`)).status, 500);
+    assert.equal((await admin.call('POST', '/api/music', multipart('Two.mid', TEST_MIDI))).status, 500);
+    assert.deepEqual(readdirSync(files), [`${id}.mid`]);
+    rmSync(index, { recursive: true });
+    renameSync(`${index}.saved`, index);
+    assert.equal((await admin.call('GET', `/api/music/${id}/file`)).status, 200);
+    assert.equal((await (await admin.call('GET', '/api/music')).json()).length, 1);
+  } finally { await stop(); }
+});
+
+test('a busy account cannot displace another account’s ten unique recent pieces', async () => {
+  const { base, dataDir, stop } = await startServer();
+  try {
+    const admin = await setup(base);
+    const learner = await register(base, 'Levi', await invite(admin));
+    const pieces = [];
+    for (let i = 0; i < 11; i++) {
+      const piece = await upload(admin, `Piece ${i}.mid`);
+      pieces.push(piece.id);
+      assert.equal((await learner.call('POST', '/api/plays', { json: { id: piece.id } })).status, 200);
+    }
+    for (let i = 0; i < 501; i++) {
+      assert.equal((await admin.call('POST', '/api/plays', { json: { id: pieces[0] } })).status, 200);
+    }
+    const recent = await (await learner.call('GET', '/api/recent')).json();
+    assert.deepEqual(recent.map(piece => piece.id), pieces.slice(1).reverse());
+    assert.equal(JSON.parse(readFileSync(path.join(dataDir, 'plays.json'), 'utf8')).length, 11);
+  } finally { await stop(); }
+});
+
+test('an explicit HTTPS public origin works through a proxy and secures cookies', async () => {
+  const publicOrigin = 'https://piano.example.invalid';
+  const { base, stop } = await startServer({ publicOrigin });
+  try {
+    const admin = client(base);
+    const response = await admin.call('POST', '/api/setup', { headers: { origin: publicOrigin }, json: { username: 'Admin', key: ADMIN_KEY } });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('set-cookie'), /; Secure(?:;|$)/);
+    assert.equal((await admin.call('POST', '/api/logout', { headers: { origin: 'https://unrelated.example.invalid', 'x-forwarded-host': 'unrelated.example.invalid', 'x-forwarded-proto': 'https' } })).status, 403);
+    assert.match((await admin.call('POST', '/api/logout', { headers: { origin: publicOrigin } })).headers.get('set-cookie'), /; Secure(?:;|$)/);
+  } finally { await stop(); }
 });
 
 test('multipart parser keeps tricky filenames intact', async () => {

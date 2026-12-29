@@ -220,6 +220,14 @@ test('advancing ahead of a loop can preserve a pending repeat boundary', () => {
   assert.deepEqual(json(p.waitFrame(5150, leg)), { ms: 2500, remaining: 0 });
 });
 
+test('a scrub position before a loop travels continuously into its first bar', () => {
+  const p = lib();
+  const leg = p.followLeg(1500, 2500, { start: 2000, end: 4000 });
+  assert.deepEqual(json(p.waitFrame(200, leg)), { ms: 1700, remaining: 800 });
+  assert.deepEqual(json(p.waitFrame(500, leg)), { ms: 2000, remaining: 500 });
+  assert.deepEqual(json(p.waitFrame(1000, leg)), { ms: 2500, remaining: 0 });
+});
+
 test('scrolling bars use the same coordinates on both sides of a barline and after a redraw', () => {
   const p = lib();
   const score = p.makeScore({ ppq: 96, notes: [
@@ -353,14 +361,59 @@ test('a diagnostic reports unsupported messages, wrong pitches and unexpected ch
 });
 
 test('ignores the same keyboard event arriving concurrently over several MIDI input ports', () => {
+  const input = new (lib().MidiNotes)();
+  const [attack] = input.route([0x90, 60, 72], 'midi:A', 100);
+  assert.equal(input.route([0x90, 60, 72], 'midi:B', 101).length, 0);
+  assert.equal(input.route([0x90, 60, 72], 'midi:C', 102).length, 0);
+  assert.equal(input.route([0x80, 60, 0], 'midi:A', 550).length, 0);
+  assert.equal(input.route([0x80, 60, 0], 'midi:B', 551).length, 0);
+  assert.equal(input.route([0x80, 60, 0], 'midi:C', 552)[0].source, attack.source);
+  assert.equal(input.route([0x90, 62, 72], 'midi:B', 600).length, 1);
+  assert.equal(input.route([0x90, 60, 72], 'midi:A', 601).length, 1);
+  assert.equal(input.route([0x90, 60, 72], 'midi:B', 700).length, 1);
+});
+
+test('a mirrored release in reverse port order frees the pitch for a repeated note', () => {
   const p = lib();
-  let recent = [];
-  assert.equal(p.isMirroredMidi(recent, [0x90, 60, 72], 'midi:A', 100), false);
-  assert.equal(p.isMirroredMidi(recent, [0x90, 60, 72], 'midi:B', 101), true);
-  assert.equal(p.isMirroredMidi(recent, [0x90, 60, 72], 'midi:C', 102), true);
-  assert.equal(p.isMirroredMidi(recent, [0x80, 60, 0], 'midi:A', 550), false);
-  assert.equal(p.isMirroredMidi(recent, [0x80, 60, 0], 'midi:B', 551), true);
-  assert.equal(p.isMirroredMidi(recent, [0x90, 62, 72], 'midi:B', 600), false);
-  assert.equal(p.isMirroredMidi(recent, [0x90, 60, 72], 'midi:A', 601), false);
-  assert.equal(p.isMirroredMidi(recent, [0x90, 60, 72], 'midi:B', 700), false);
+  const s = new p.Practice([{ pitches: [60] }, { pitches: [60] }]);
+  const input = new p.MidiNotes();
+  const send = (data, source, at) => input.route(data, source, at).forEach(event => s.message(event.data, event.source));
+  send([0x90, 60, 72], 'midi:A', 100);
+  send([0x91, 60, 72], 'midi:B', 101);
+  assert.equal(s.position, 1);
+  send([0x91, 60, 0], 'midi:B', 130);
+  send([0x80, 60, 0], 'midi:A', 131);
+  assert.equal(s.hasLegatoOverlap(), false);
+  send([0x91, 60, 72], 'midi:B', 150);
+  send([0x90, 60, 72], 'midi:A', 151);
+  assert.equal(s.position, 2);
+});
+
+test('one port preserves distinct channels and a rapid same-channel re-strike', () => {
+  const input = new (lib().MidiNotes)();
+  const [first] = input.route([0x90, 60, 72], 'midi:A', 100);
+  const [other] = input.route([0x91, 60, 72], 'midi:A', 101);
+  assert.notEqual(other.source, first.source);
+  assert.equal(input.route([0x80, 60, 0], 'midi:A', 110)[0].source, first.source);
+  assert.deepEqual([...input.heldPitches()], [60]);
+  const [repeat] = input.route([0x90, 60, 72], 'midi:A', 120);
+  assert.notEqual(repeat.source, other.source);
+  assert.equal(input.route([0xb1, 123, 0], 'midi:A', 130)[0].source, other.source);
+  assert.deepEqual([...input.heldPitches()], [60]);
+  assert.equal(input.route([0x90, 60, 0], 'midi:A', 140)[0].source, repeat.source);
+  assert.deepEqual([...input.heldPitches()], []);
+});
+
+test('a late mirror release cannot clear a newer strike from another port', () => {
+  const input = new (lib().MidiNotes)();
+  const [first] = input.route([0x90, 60, 72], 'midi:A', 100);
+  input.route([0x90, 60, 72], 'midi:B', 101);
+  input.route([0x80, 60, 0], 'midi:B', 120);
+  const [repeat] = input.route([0x90, 60, 72], 'midi:B', 140);
+  assert.notEqual(repeat.source, first.source);
+  assert.equal(input.route([0x80, 60, 0], 'midi:A', 141)[0].source, first.source);
+  assert.equal(input.route([0x90, 60, 72], 'midi:A', 142).length, 0);
+  assert.deepEqual([...input.heldPitches()], [60]);
+  input.route([0x80, 60, 0], 'midi:A', 150);
+  assert.equal(input.route([0x80, 60, 0], 'midi:B', 151)[0].source, repeat.source);
 });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 – 2026-12-29
+
+- Verspiegelte MIDI-Eingänge halten Anschlag und Loslassen zusammen. Wiederholte Noten bleiben spielbar, auch wenn die Eingänge beim Loslassen in anderer Reihenfolge liefern.
+- **Warten / Im Takt** berücksichtigt Pausen nach Taktsprüngen, beim Wischen und am Loop-Übergang. Die Annahme hängt nicht davon ab, ob der nächste Takt schon gezeichnet ist.
+- Im Server-Modus bleibt das Übepult bis zur Anmeldung verborgen. Nur erfolgreich geöffnete Partituren landen in „Zuletzt gespielt“; ein Fehler im Verlauf blockiert das Üben nicht. Zurück zum Katalog stoppt die Wiedergabe. Audio-Kacheln starten die Wiedergabe direkt.
+- Fehlgeschlagene oder beschädigte Datenzugriffe werden nicht mehr als leerer Datenbestand behandelt. Konten und Einladungen werden zusammen gespeichert; bestehende Alpha-Daten werden beim Start übernommen. Vor dem Update das gesamte Datenverzeichnis sichern.
+- Der Container läuft ohne Root und prüft seine Betriebsbereitschaft über `/api/health`. CI prüft die HTML-Datei in Chromium und startet das Docker-Image mit Testdaten.
+
 ## 1.2.0 – 2026-12-29
 
 Neue Server-Startseite: Anmeldung als Vollbild-Barriere, danach eine Katalogseite mit Kacheln statt einer Dialogliste; das Übepult öffnet sich erst auf Tipp auf ein Stück und zeigt nur noch die Übeseite.

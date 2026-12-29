@@ -45,12 +45,12 @@ Die Statuszeile unter den Noten zeigt zum Beispiel `C5 · Kanal 1 · angenommen`
 
 `server/server.mjs` liefert die Seite aus und ergänzt sie um Funktionen für den Betrieb im Netz. Die eigenständige Datei bleibt unverändert; die neuen Knöpfe erscheinen nur, wenn die Seite vom Server kommt.
 
-- **Konten nur mit Einladung:** Beim ersten Start legt die **Ersteinrichtung** das Admin-Konto an (Benutzername + langer Schlüssel). Admins erstellen unter **Verwaltung** Einladungsschlüssel und geben sie weiter. Eingeladene registrieren sich mit Benutzername + Einladungsschlüssel; dieser Schlüssel ist danach ihr Zugangsschlüssel. Schlüssel werden nur als SHA-256-Hash gespeichert. Nach 5 Fehlversuchen ist die Anmeldung 10 Minuten gesperrt.
+- **Konten nur mit Einladung:** Bei ausdrücklich aktivierter **Ersteinrichtung** wird das Admin-Konto angelegt (Benutzername + langer, zufälliger Schlüssel). Admins erstellen unter **Verwaltung** Einladungsschlüssel und geben sie weiter. Eingeladene registrieren sich mit Benutzername + Einladungsschlüssel; dieser Schlüssel ist danach ihr Zugangsschlüssel. Anmeldeschlüssel werden nur als Hash gespeichert; nach wiederholten Fehlversuchen greift eine temporäre Sperre.
 - **Anmeldung als Barriere:** Die Anmeldung ist eine eigene Vollbildseite; dahinter ist nichts von der Übeseite sichtbar. Nach der Anmeldung öffnet sich die **Katalogseite** (Startseite) mit zwei Kachel-Abschnitten: **Zuletzt gespielt** (persönlich, die letzten 10 geübten Stücke) und **Katalog** (alle Dateien).
 - **Katalog:** Angemeldete Nutzer laden über **Hochladen** MIDI-Dateien (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen die Dateien als Kacheln: Tipp auf eine MIDI-Kachel öffnet das Übepult, Tipp auf eine Audio-Kachel spielt sie direkt in der Kachel ab. Löschen dürfen Admins und die hochladende Person.
 - **Übepult (Server-Modus):** Öffnet sich aus dem Katalog und zeigt nur die Übeseite — ohne **MIDI öffnen** und ohne Katalog-Knöpfe; **← Katalog** führt zurück zur Startseite. Das Öffnen eines Stücks wird als „zuletzt gespielt" vermerkt.
 - **Feedback:** Der Knopf **Feedback** auf der Katalogseite speichert jeden Eintrag mit Datum und Benutzername in `data/feedback.md`. Admins können die Datei unter **Verwaltung → Feedback ansehen** öffnen.
-- **Daten:** Alles liegt im Volume `data/`: `users.json`, `invites.json`, `music.json`, `music/`, `plays.json` (Spielverlauf), `feedback.md`, `session.key`. `data/` gehört nicht ins Git.
+- **Daten:** Alles liegt im Volume `data/`: `users.json` (Konten und Einladungen), `music.json`, `music/`, `plays.json`, `feedback.md` und `session.key`. Bei einem Upgrade kann die alte `invites.json` als nicht mehr verwendete Datei erhalten bleiben. `data/` gehört nicht ins Git.
 
 ### Mit Docker starten
 
@@ -90,6 +90,8 @@ npm run build # nur die eigenständige Seite in dist/index.html bauen
 npm run serve # lokal unter http://localhost:8080 ausliefern
 ```
 
+Browser-Regressionen: `npx playwright install chromium` und nach dem Build `npm run test:browser`.
+
 Die Quelle liegt in `src/`:
 
 | Datei | Inhalt |
@@ -99,6 +101,7 @@ Die Quelle liegt in `src/`:
 | `src/core.js` | MIDI-Parser, Notendauern, Tempo, Warte-/Tempo-Logik, Legato, MIDI-Diagnose |
 | `src/score.js` | Notensystem, Takt- und Zeilenlayout, Klaviatur |
 | `src/ui.js` | Browser-Steuerung, Touch/Scrollen, Web MIDI, Import, Diagnose |
+| `src/app.js` | Anmeldung, Katalog, Spielverlauf und Feedback im Server-Modus |
 | `src/assets/` | Bravura-Schriftquelle und Lizenz für die reproduzierbare Glyphen-Erzeugung |
 | `scripts/build.mjs` | baut CSS, JS und Glyphen zu `dist/index.html` zusammen |
 | `tests/` | Node-Tests für Kernlogik und Build-Ausgabe |

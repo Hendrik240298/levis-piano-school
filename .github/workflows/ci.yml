@@ -29,6 +29,12 @@ jobs:
       - name: Verify that the checked-in HTML is current
         run: git diff --exit-code -- dist/index.html
 
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Run MIDI and hosted browser regressions
+        run: npm run test:browser
+
       - name: Upload the single-file page
         uses: actions/upload-artifact@v4
         with:
