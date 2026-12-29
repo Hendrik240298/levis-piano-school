@@ -32,7 +32,9 @@ Beim Upgrade von v1.2.0 übernimmt v1.2.1 die Einladungen in `users.json` und er
 
 ## HTTPS und iPad
 
-Hinter einem HTTPS-Reverse-Proxy `COOKIE_SECURE=true` und `PUBLIC_ORIGIN` auf den exakten externen Ursprung setzen, beispielsweise `https://piano.example.net` (kein Unterpfad). HTTP nicht parallel von außen erreichbar lassen. Ersteinrichtung dabei ausgeschaltet lassen und offen kommunizierte Zugangsschlüssel durch neue ersetzen. Setze Zugriffsbeschränkung und Anfragelimits vor die App; das Beispiel ist kein gehärteter öffentlicher Mehrbenutzerdienst.
+Hinter einem HTTPS-Reverse-Proxy `PUBLIC_ORIGIN` auf den exakten externen Ursprung setzen, beispielsweise `https://piano.example.net` (kein Unterpfad). Ohne diese Angabe lehnt der Server schreibende Anfragen über den Proxy mit „Diese Anfrage stammt nicht von dieser Seite.“ ab, weil der Browser-Ursprung nicht der direkten Server-Adresse entspricht.
+
+Der Server akzeptiert den öffentlichen Ursprung zusätzlich zur direkten Server-Adresse: Ein bestehender lokaler HTTP-Stack bleibt im Heimnetz parallel zum HTTPS-Zugriff nutzbar. Dafür `COOKIE_SECURE=false` lassen; das Sitzungs-Cookie wird je Anfrage gesetzt – mit `Secure` für Anfragen vom HTTPS-Ursprung, ohne `Secure` für die direkte Adresse. Nur für reinen TLS-Betrieb ohne lokale HTTP-Adresse `COOKIE_SECURE=true` setzen. HTTP nicht parallel von außen erreichbar lassen. Ersteinrichtung dabei ausgeschaltet lassen und offen kommunizierte Zugangsschlüssel durch neue ersetzen. Setze Zugriffsbeschränkung und Anfragelimits vor die App; das Beispiel ist kein gehärteter öffentlicher Mehrbenutzerdienst.
 
 Teste im tatsächlich benutzten Browser, ob „MIDI verbinden“ das Keyboard anbietet. Ein erfolgreicher Gesundheitscheck ist kein MIDI-Test. Auf dem iPad einen passenden Web-MIDI-fähigen Browser bzw. die USB-MIDI-Bridge verwenden; prüfe Legato und schnelle Tonwiederholungen auch am realen Instrument.
 

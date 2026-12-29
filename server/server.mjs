@@ -117,7 +117,10 @@ export function createServer(options = {}) {
   const feedbackFile = path.join(dataDir, 'feedback.md');
   const secretFile = path.join(dataDir, 'session.key');
   const publicOrigin = explicitOrigin(options.publicOrigin ?? process.env.PUBLIC_ORIGIN);
-  const cookieSecure = options.cookieSecure === true || (options.cookieSecure ?? process.env.COOKIE_SECURE) === 'true' || publicOrigin?.startsWith('https:');
+  const cookieSecure = options.cookieSecure === true || (options.cookieSecure ?? process.env.COOKIE_SECURE) === 'true';
+  // Secure cookies per request: an HTTPS origin (reverse proxy) gets Secure,
+  // the direct HTTP origin stays usable without it. COOKIE_SECURE forces both.
+  const secureCookie = req => cookieSecure || (req.headers.origin ?? '').startsWith('https:');
   const allowSetup = options.allowSetup === true || (options.allowSetup ?? process.env.ALLOW_SETUP) === 'true';
   const loginFails = new Map();
   const feedbackQueue = serialQueue();
@@ -201,15 +204,15 @@ export function createServer(options = {}) {
     if (!record || record.id !== user.id || record.ver !== user.ver || record.role !== user.role) throw noUser();
   }
 
-  function sessionCookie(token, days) {
+  function sessionCookie(token, days, secure) {
     const parts = [`s=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${days * 86400}`];
-    if (cookieSecure) parts.push('Secure');
+    if (secure) parts.push('Secure');
     return parts.join('; ');
   }
 
-  async function signedIn(res, username, record) {
+  async function signedIn(res, username, record, secure) {
     const token = await signSession(username, record.ver);
-    return sendJson(res, 200, { username, role: record.role }, { 'Set-Cookie': sessionCookie(token, 30) });
+    return sendJson(res, 200, { username, role: record.role }, { 'Set-Cookie': sessionCookie(token, 30, secure) });
   }
 
   function recordFail(key) {
@@ -224,10 +227,12 @@ export function createServer(options = {}) {
   function checkOrigin(req) {
     if (req.method === 'GET' || req.method === 'HEAD') return;
     const origin = req.headers.origin;
-    // Without explicit configuration this is the direct HTTP origin. Never
-    // infer a public origin or client identity from forwarding headers.
+    // Accepted: the direct HTTP origin and, behind a reverse proxy, one
+    // explicitly configured public origin. Never infer a public origin or
+    // client identity from forwarding headers.
     const direct = `http://${req.headers.host}`;
-    if (req.headers['sec-fetch-site'] === 'cross-site' || (origin !== undefined && origin !== (publicOrigin ?? direct))) {
+    const allowed = origin === direct || origin === publicOrigin;
+    if (req.headers['sec-fetch-site'] === 'cross-site' || (origin !== undefined && !allowed)) {
       throw new RequestError(403, 'Diese Anfrage stammt nicht von dieser Seite.');
     }
   }
@@ -345,7 +350,7 @@ export function createServer(options = {}) {
           if (Object.keys(users).length) throw noSetup();
           return users[name] = newUser(sha256(key), 'admin', null);
         });
-        return signedIn(res, name, record);
+        return signedIn(res, name, record, secureCookie(req));
       }
       if (step === 'login' && method === 'POST') {
         const { username, key } = await readJson(req);
@@ -361,9 +366,9 @@ export function createServer(options = {}) {
           throw failed();
         }
         loginFails.delete(attemptKey);
-        return signedIn(res, name, record);
+        return signedIn(res, name, record, secureCookie(req));
       }
-      if (step === 'logout' && method === 'POST') return sendJson(res, 200, {}, { 'Set-Cookie': sessionCookie('', 0) });
+      if (step === 'logout' && method === 'POST') return sendJson(res, 200, {}, { 'Set-Cookie': sessionCookie('', 0, secureCookie(req)) });
       if (step === 'register' && method === 'POST') {
         const { username, key } = await readJson(req);
         const name = validName(username);
@@ -378,7 +383,7 @@ export function createServer(options = {}) {
           invite.usedBy = name;
           return users[name] = newUser(hash, 'user', invite.createdBy);
         });
-        return signedIn(res, name, record);
+        return signedIn(res, name, record, secureCookie(req));
       }
     }
 

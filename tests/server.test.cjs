@@ -550,6 +550,26 @@ test('an explicit HTTPS public origin works through a proxy and secures cookies'
   } finally { await stop(); }
 });
 
+test('a public origin keeps the direct origin usable in parallel', async () => {
+  const publicOrigin = 'https://piano.example.invalid';
+  const { base, stop } = await startServer({ publicOrigin });
+  try {
+    // Direct local access still passes and keeps the cookie usable over HTTP.
+    const admin = client(base);
+    const setup = await admin.call('POST', '/api/setup', { headers: { origin: base }, json: { username: 'Admin', key: ADMIN_KEY } });
+    assert.equal(setup.status, 200);
+    assert.doesNotMatch(setup.headers.get('set-cookie'), /Secure/);
+    assert.equal((await admin.call('GET', '/api/music')).status, 200);
+    assert.doesNotMatch((await admin.call('POST', '/api/logout', { headers: { origin: base } })).headers.get('set-cookie'), /Secure/);
+
+    // The same server accepts the proxied HTTPS origin with a Secure cookie.
+    const remote = client(base);
+    const login = await remote.call('POST', '/api/login', { headers: { origin: publicOrigin }, json: { username: 'Admin', key: ADMIN_KEY } });
+    assert.equal(login.status, 200);
+    assert.match(login.headers.get('set-cookie'), /; Secure(?:;|$)/);
+  } finally { await stop(); }
+});
+
 test('multipart parser keeps tricky filenames intact', async () => {
   const { parseMultipart } = await import('../server/multipart.mjs');
   const boundary = '----x';

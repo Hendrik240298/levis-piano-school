@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.3 – 2026-12-29
+
+- `PUBLIC_ORIGIN` wird neben der direkten Server-Adresse als zusätzlicher Ursprung akzeptiert. Anmeldung und Sitzung funktionieren damit hinter einem HTTPS-Reverse-Proxy und im Heimnetz parallel; ohne die Angabe lehnte der Server schreibende Anfragen über den Proxy mit „Diese Anfrage stammt nicht von dieser Seite.“ ab.
+- Das Sitzungs-Cookie wird je Anfrage gesetzt – mit `Secure` für Anfragen vom HTTPS-Ursprung, ohne `Secure` für die direkte HTTP-Adresse. `COOKIE_SECURE=true` erzwingt weiterhin `Secure` für alle Anfragen. Kein Wechsel des Speicherformats gegenüber v1.2.2.
+
 ## 1.2.2 – 2026-12-29
 
 - Anmeldung und Katalog zeigen die Version des tatsächlich ausgelieferten Builds. Kein Wechsel des Speicherformats gegenüber v1.2.1.
