@@ -44,6 +44,20 @@
           <button data-mode="tempo" aria-pressed="false" type="button">Tempo</button>
           <button data-mode="wait" aria-pressed="true" type="button">Warten</button>
         </div>
+        <div id="pace-tools" class="pace-tools">
+          <div class="modes" aria-label="Timing im Warte-Modus" role="group">
+            <button data-pace="timed" aria-pressed="false" type="button">Im Takt</button>
+            <button data-pace="free" aria-pressed="true" type="button">Frei</button>
+          </div>
+        </div>
+        <div id="tempo-tools" class="pace-tools" hidden>
+          <div class="modes" aria-label="Geschwindigkeit im Tempo-Modus" role="group">
+            <button data-rate="0.25" aria-pressed="false" type="button">25 %</button>
+            <button data-rate="0.5" aria-pressed="false" type="button">50 %</button>
+            <button data-rate="0.75" aria-pressed="false" type="button">75 %</button>
+            <button data-rate="1" aria-pressed="true" type="button">100 %</button>
+          </div>
+        </div>
         <button id="play" class="primary play" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path id="play-icon" d="m7 4 9 6-9 6Z"/></svg><span id="play-label">Start</span></button>
         <button id="loop" class="subtle loop" aria-pressed="false" aria-controls="loop-tools" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7h8a3 3 0 0 1 3 3v1M13 4l3 3-3 3M15 13H7a3 3 0 0 1-3-3V9m3 7-3-3 3-3"/></svg>Loop</button>
         <div class="hands" aria-label="Zu übende Hand" role="group">
@@ -53,29 +67,19 @@
         </div>
         <span id="bpm" class="bpm" title="Aktuelles Tempo"></span>
       </div>
-      <div id="tempo-tools" class="pace-tools" hidden>
-        <div class="modes" aria-label="Geschwindigkeit im Tempo-Modus" role="group">
-          <button data-rate="0.25" aria-pressed="false" type="button">25 %</button>
-          <button data-rate="0.5" aria-pressed="false" type="button">50 %</button>
-          <button data-rate="0.75" aria-pressed="false" type="button">75 %</button>
-          <button data-rate="1" aria-pressed="true" type="button">100 %</button>
-        </div>
-        <span>Vom MIDI-Tempo</span>
-      </div>
-      <div id="pace-tools" class="pace-tools">
-        <div class="modes" aria-label="Timing im Warte-Modus" role="group">
-          <button data-pace="timed" aria-pressed="false" type="button">Im Takt</button>
-          <button data-pace="free" aria-pressed="true" type="button">Frei</button>
-        </div>
-        <span id="pace-info">Richtige Tasten zählen auch vor dem Zeiger.</span>
-      </div>
       <div id="loop-tools" class="loop-tools" hidden>
         <label for="loop-from">Von Takt <input id="loop-from" type="number" min="1" inputmode="numeric" step="1"></label>
         <label for="loop-to">Bis Takt <input id="loop-to" type="number" min="1" inputmode="numeric" step="1"></label>
         <button id="loop-pick" class="subtle" type="button" aria-pressed="false">Im Notenblatt wählen</button>
         <span id="loop-message" role="status"></span>
       </div>
-      <p class="drawer-status"><span id="hint" class="hint" role="status">Tippe auf Start.</span><span id="last" class="last"></span></p>
+      <div class="views-row">
+        <div class="modes views" aria-label="Notenansicht" role="group">
+          <button data-view="scroll" aria-pressed="true" type="button">Mitlaufend</button>
+          <button data-view="page" aria-pressed="false" type="button">Zeilen</button>
+        </div>
+        <p class="drawer-status"><span id="hint" class="hint" role="status">Tippe auf Start.</span><span id="last" class="last"></span></p>
+      </div>
       <div class="drawer-aux">
         <details id="test-box">
           <summary>Ohne Keyboard testen</summary>
@@ -92,21 +96,9 @@
       <p class="drawer-foot"><small class="drawer-version" id="practice-version">v<!-- APP VERSION --></small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
-  <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg><span>Bedienfeld</span></button>
+  <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
   <div class="panes" id="panes">
     <section class="pane pane-score" id="pane-score" aria-label="Notenblatt">
-      <div class="score-top">
-        <span class="score-label">Notenblatt</span>
-        <div class="modes views" aria-label="Notenansicht" role="group">
-          <button data-view="scroll" aria-pressed="true" type="button">Mitlaufend</button>
-          <button data-view="page" aria-pressed="false" type="button">Zeilen</button>
-        </div>
-        <div class="pages" aria-label="Notenzeilen blättern">
-          <button id="prev" class="icon" type="button" aria-label="Vorherige Zeile" title="Vorherige Zeile"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
-          <span id="page-label"></span>
-          <button id="next" class="icon" type="button" aria-label="Nächste Zeile" title="Nächste Zeile"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
-        </div>
-      </div>
       <div id="score" class="score" aria-label="Klaviernoten"></div>
     </section>
     <div class="pane-divider" id="pane-divider" role="separator" aria-orientation="horizontal" aria-label="Aufteilung zwischen Notenblatt und Klaviatur" tabindex="0" title="Ziehen, um Notenblatt und Klaviatur zu teilen. Pfeiltasten für kleine Schritte, Doppeltipp stellt die Mitte wieder her.">
@@ -124,7 +116,13 @@
     <label for="bar-number">Takt</label>
     <input id="bar-number" type="number" min="1" max="10" value="1" step="1" inputmode="numeric" aria-describedby="bar-total">
     <span id="bar-total">/ 10</span>
+    <div class="pages" aria-label="Notenzeilen blättern">
+      <button id="prev" class="icon" type="button" aria-label="Vorherige Zeile" title="Vorherige Zeile"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
+      <span id="page-label"></span>
+      <button id="next" class="icon" type="button" aria-label="Nächste Zeile" title="Nächste Zeile"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
+    </div>
     <span id="count" class="count"></span>
+    <button id="play-mini" class="icon play-mini" type="button" hidden aria-label="Start" title="Start"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="play-mini-icon" d="m7 4 9 6-9 6Z"/></svg></button>
     <button id="reset" class="icon reset" type="button" aria-label="Von vorn" title="Von vorn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8a6 6 0 1 1 1 7M5 3v5h5"/></svg></button>
   </div>
 </main>

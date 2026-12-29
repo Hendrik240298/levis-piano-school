@@ -32,6 +32,7 @@
   let rows = [], rowByBar = [], viewWidth = 0, effWidth = 0, zoom = 1, drawn;
   let view = 'scroll', pace = 'free', viewBar = 0, stream;
   let split = 0.5, keysTop = false, draggingPanes = false;
+  let userZoom = 1, paneContent = 0, baseCur = 1;
   let panning = false, panTimer = 0;
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
@@ -68,6 +69,20 @@
     keys.clear();
     for (const key of $('keyboard').querySelectorAll('[data-pitch]')) keys.set(Number(key.dataset.pitch), key);
     lastKeys = '';
+    fitKeyboard();
+  }
+
+  // Keys keep the proportions of a real piano: their height follows the pane
+  // width until the pane itself is the tighter limit, and the block is centred.
+  function fitKeyboard() {
+    const pane = $('pane-keys');
+    const svg = $('keyboard').firstElementChild;
+    if (!svg || !svg.viewBox) return;
+    const box = svg.viewBox.baseVal;
+    const width = pane.clientWidth;
+    if (!width || !box.width) return;
+    const byAspect = width * box.height / box.width;
+    svg.style.height = `${Math.max(44, Math.floor(Math.min(pane.clientHeight, byAspect)))}px`;
   }
 
   function showKeys(notes) {
@@ -83,18 +98,29 @@
     text($('key-names'), pitches.length ? pitches.map(noteName).join(' · ') : '—');
   }
 
-  // Notation fills its pane: engrave at an effective width, then scale the
-  // fixed-height staff system up to the pane height. All stream coordinates
-  // stay in unscaled engraving units, so scrolling and anchors are unaffected.
-  function fitZoom(available) {
+  // Notation sizing: the automatic base fits the staff system into the pane
+  // height and keeps roughly four bars side by side (width cap), so notes and
+  // keys keep sane proportions at any split. A two-finger pinch multiplies
+  // that base; the result is clamped to the height fit so notation is never
+  // cut off. All stream coordinates stay in unscaled engraving units, so
+  // scrolling and anchors are unaffected.
+  function paneHeightFit(available) {
+    return available > 0 && stream.d.height > 0 ? available / stream.d.height : 1;
+  }
+  function baseZoom(available) {
     if (!(available > 0) || !(stream.d.height > 0)) return 1;
-    return Math.min(2.6, Math.max(0.45, available / stream.d.height));
+    const avgExtent = stream.end / Math.max(1, score.bars.length);
+    const targetBars = Math.max(2, Math.min(6, Math.round(viewWidth / 300)));
+    const widthCap = viewWidth / Math.max(1, targetBars * avgExtent);
+    return Math.min(paneHeightFit(available), widthCap);
   }
 
   function layout(bar) {
     const css = getComputedStyle(elScore);
     viewWidth = elScore.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-    zoom = fitZoom(elScore.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom));
+    paneContent = elScore.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+    baseCur = baseZoom(paneContent);
+    zoom = Math.max(0.3, Math.min(2.6, Math.min(baseCur * userZoom, paneHeightFit(paneContent))));
     effWidth = Math.max(180, Math.floor(viewWidth / zoom));
     rows = Engraver.systems(score, effWidth);
     rowByBar = [];
@@ -159,6 +185,7 @@
   function updateNavigation() {
     const scroll = view === 'scroll';
     text($('page-label'), scroll ? `Takt ${viewBar + 1}` : rowFirst() === rowLast() ? `Takt ${rowFirst() + 1}` : `Takt ${rowFirst() + 1}–${rowLast() + 1}`);
+    $('page-label').hidden = scroll; // the bar field right beside it already shows the number
     $('prev').disabled = scroll ? viewBar === 0 : page === 0;
     $('next').disabled = scroll ? viewBar === score.bars.length - 1 : page === rows.length - 1;
     for (const [id, label] of [['prev', scroll ? 'Vorheriger Takt' : 'Vorherige Zeile'], ['next', scroll ? 'Nächster Takt' : 'Nächste Zeile']]) {
@@ -306,11 +333,19 @@
   function paintTransport() {
     $('play').hidden = mode === 'wait';
     $('play').disabled = !!picking;
+    $('play-mini').hidden = mode !== 'tempo';
+    $('play-mini').disabled = !!picking;
     $('tempo-tools').hidden = mode !== 'tempo';
     $('pace-tools').hidden = mode !== 'wait';
 
-    text($('play-label'), running ? 'Pause' : 'Start');
-    $('play-icon').setAttribute('d', running ? 'M7 5v10m6-10v10' : 'm7 4 9 6-9 6Z');
+    const label = running ? 'Pause' : 'Start';
+    text($('play-label'), label);
+    const icon = running ? 'M7 5v10m6-10v10' : 'm7 4 9 6-9 6Z';
+    $('play-icon').setAttribute('d', icon);
+    $('play-mini').setAttribute('aria-label', label);
+    $('play-mini').title = label;
+    $('play-mini-icon').setAttribute('d', icon);
+    $('play-mini').classList.toggle('running', running);
     const resetLabel = loop ? 'Zum Loop-Anfang' : 'Von vorn';
     $('reset').setAttribute('aria-label', resetLabel);
     $('reset').title = resetLabel;
@@ -370,7 +405,7 @@
     paint();
   }
 
-  $('play').addEventListener('click', () => {
+  function toggleTransport() {
     if (running) { stop(); paint(); return; }
     if (mode !== 'tempo' || picking) return;
     cancelPan();
@@ -381,7 +416,9 @@
     running = true;
     paintTransport();
     frame(now);
-  });
+  }
+  $('play').addEventListener('click', toggleTransport);
+  $('play-mini').addEventListener('click', toggleTransport);
 
   for (const button of document.querySelectorAll('[data-rate]')) button.addEventListener('click', () => {
     const next = Number(button.dataset.rate);
@@ -647,6 +684,68 @@
       if (bar >= 0 && bar < score.bars.length) seek(bar);
     }
   });
+
+  // ---- pinch zoom on the notation (two fingers, clamped, commit on release) --
+  const pinchPointers = new Map();
+  let pinch = null;
+  const pinchDistance = () => {
+    const [a, b] = [...pinchPointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  function applyZoomStyles() {
+    if (!drawn || !stream) return;
+    const outer = elScore.firstElementChild;
+    if (!outer) return;
+    if (view === 'scroll') {
+      outer.style.height = `${Math.round(stream.d.height * zoom)}px`;
+      if (outer.firstElementChild) outer.firstElementChild.style.transform = `scale(${zoom})`;
+    } else outer.style.transform = `scale(${zoom})`;
+  }
+  function commitZoom() {
+    userZoom = Math.max(0.4, Math.min(2.5, zoom / (baseCur || 1)));
+    savePanes();
+    layout(picking ? viewBar : cursorBar());
+    paint();
+  }
+  // Own the two-finger gesture: no native page zoom, no scrub while pinching.
+  elScore.addEventListener('touchstart', e => {
+    if (e.touches.length >= 2) e.preventDefault();
+  }, { passive: false });
+  elScore.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse') return; // pinch is a touch gesture; mouse drags scrub
+    pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinchPointers.size === 2 && drawn && stream) pinch = { dist: pinchDistance(), zoom0: zoom };
+  });
+  elScore.addEventListener('pointermove', e => {
+    const point = pinchPointers.get(e.pointerId);
+    if (!point) return;
+    point.x = e.clientX;
+    point.y = e.clientY;
+    if (!pinch || pinchPointers.size < 2) return;
+    const dist = pinchDistance();
+    if (pinch.dist > 4 && dist > 4) {
+      const target = pinch.zoom0 * dist / pinch.dist;
+      zoom = Math.max(0.3, Math.min(2.6, Math.min(target, paneHeightFit(paneContent))));
+      applyZoomStyles();
+    }
+  });
+  const pinchEnd = e => {
+    if (!pinchPointers.delete(e.pointerId)) return;
+    if (pinch && pinchPointers.size < 2) {
+      pinch = null;
+      suppressTapUntil = performance.now() + 600; // the released taps must not seek
+      commitZoom();
+    }
+  };
+  elScore.addEventListener('pointerup', pinchEnd);
+  elScore.addEventListener('pointercancel', pinchEnd);
+  elScore.addEventListener('dblclick', () => {
+    if (!stream || userZoom === 1) return;
+    userZoom = 1;
+    savePanes();
+    layout(picking ? viewBar : cursorBar());
+    paint();
+  });
   elScore.addEventListener('click', e => {
     if (e.detail !== 0 && (panning || performance.now() < suppressTapUntil)) { e.preventDefault(); return; }
     pickMeasure(e);
@@ -688,7 +787,6 @@
     pace = button.dataset.pace;
     feedback = 'waiting';
     for (const b of document.querySelectorAll('[data-pace]')) b.setAttribute('aria-pressed', String(b === button));
-    text($('pace-info'), pace === 'free' ? 'Richtige Tasten zählen auch vor dem Zeiger.' : 'Der Zeiger gibt den Einsatz vor.');
     paint();
   });
   $('choose').addEventListener('click', () => $('file').click());
@@ -857,6 +955,8 @@
   });
   window.addEventListener('blur', () => {
     testHeld.clear(); midiNotes.clear();
+    if (pinch) { pinch = null; commitZoom(); } // keep the engraved state consistent with what was shown
+    pinchPointers.clear();
     for (const button of keyButtons.values()) button.classList.remove('pressed');
     if (practiceActive()) { practice.clearInput(); paint(); }
   });
@@ -877,14 +977,16 @@
     paneKeys.style.flex = `${1 - split} 1 0`;
   }
   function savePanes() {
-    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop })); } catch { /* private mode */ }
+    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop, zoom: userZoom })); } catch { /* private mode */ }
   }
   try {
     const saved = JSON.parse(localStorage.getItem('lps:panes') || 'null');
     if (saved && typeof saved.split === 'number') split = clampSplit(saved.split);
     if (saved) keysTop = !!saved.keysTop;
+    if (saved && typeof saved.zoom === 'number') userZoom = Math.min(2.5, Math.max(0.4, saved.zoom));
   } catch { /* fall back to defaults */ }
   applyPanes();
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fitKeyboard).observe($('pane-keys'));
 
   divider.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.target.closest('#swap')) return;

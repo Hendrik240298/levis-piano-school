@@ -10,7 +10,7 @@ Die Datei ist eine einzelne, eigenständige HTML-Seite. Nach dem Download einfac
 
 ## Was es kann
 
-- **Vollbild-Übefläche:** Notenblatt und Klaviatur teilen sich den ganzen Bildschirm, ohne Bildlauf und für das iPad quer optimiert. Der Teiler zwischen beiden lässt sich ziehen, mit dem Tausch-Pfeil liegt die Klaviatur oben, und das Bedienfeld (Modus, Hände, Tempo, Loop, MIDI) klappt beim Üben ganz weg.
+- **Vollbild-Übefläche:** Notenblatt und Klaviatur teilen sich den ganzen Bildschirm, ohne Bildlauf und für das iPad quer optimiert. Der Teiler zwischen beiden lässt sich ziehen, mit dem Tausch-Pfeil liegt die Klaviatur oben, und das Bedienfeld (Modus, Hände, Tempo, Loop, MIDI) klappt beim Üben ganz weg. Die Notation füllt ihre Fläche mit etwa vier Takten, Zweifinger-Zoom vergrößert sie für schwierige Stellen, und Doppeltipp aufs Notenblatt stellt die automatische Größe wieder her.
 - **MIDI öffnen:** `.mid`- und `.midi`-Dateien per Dateiauswahl laden. Die App liest das Originaltempo und Tempowechsel aus der Datei.
 - **Klaviatur und Notenblatt:** 61-Tasten-Ansicht, Notenzeile mit Violin- und Bassschlüssel, Einzelhand- oder Beidhand-Ansicht.
 - **Warten:** Der Zeiger zeigt die nächste Spielstelle. **Im Takt** läuft er im MIDI-Tempo zur Note und wartet dort; **Frei** akzeptiert auch frühere Anschläge.
@@ -64,13 +64,14 @@ Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Dat
 | **Warten / Tempo** | Warten stoppt an jeder Spielstelle; Tempo spielt die gewählte Passage automatisch ab. |
 | **Im Takt / Frei** | Bestimmt, ob eine Spielstelle erst am Zeiger oder schon vorher zählt. Standard: **Frei**. |
 | **Beide / Links / Rechts** | Filtert die sichtbaren Noten und die erwarteten Anschläge nach Hand. |
-| **Start / Pause** | Startet oder pausiert die Tempo-Wiedergabe. |
-| **25 %–100 %** | Wählt die Geschwindigkeit relativ zum MIDI-Tempo. |
+| **Start / Pause** | Startet oder pausiert die Tempo-Wiedergabe. Eingeklappt liegt der Knopf als Symbol in der Scroller-Zeile unten. |
+| **25 %–100 %** | Wählt die Geschwindigkeit relativ zum MIDI-Tempo; die Vorwahl sitzt direkt neben dem Tempo-Modus. |
 | **Loop** | Wiederholt einen Taktbereich; nach dem Wischen im Notenblatt pausiert die Wiedergabe. |
-| **Mitlaufend / Zeilen** | Wechselt zwischen durchlaufender Notenzeile und Seitenumbruch. |
+| **Mitlaufend / Zeilen** | Wechselt im Bedienfeld zwischen durchlaufender Notenzeile und Seitenumbruch; das Blättern der Zeilenansicht liegt in der Scroller-Zeile. |
 | **Einklappen** | Blendet Titelzeile und Bedienfeld aus, damit Noten und Klaviatur den ganzen Bildschirm nutzen. Der Zustand bleibt gespeichert. |
-| **Teiler ziehen** | Verschiebt die Aufteilung zwischen Notenblatt und Klaviatur; Doppeltipp auf den Teiler stellt die Mitte wieder her. |
+| **Teiler ziehen** | Verschiebt die Aufteilung zwischen Notenblatt und Klaviatur; Doppeltipp auf den Teiler stellt die Mitte wieder her. Die Klaviatur behält dabei Klavier-Proportionen. |
 | **⇅ Tauschen** | Legt die Klaviatur über oder unter das Notenblatt. |
+| **Zweifinger-Zoom** | Vergrößert oder verkleinert die Noten im Notenfeld; Doppeltipp aufs Notenblatt stellt die automatische Größe wieder her. |
 | **Taktregler / Taktfeld** | Springt direkt zu einem Takt; daneben stehen Fortschritt beziehungsweise Zeit, und **Von vorn** springt zum Anfang beziehungsweise Loop-Anfang. |
 | **Tastenanschlag** | Bei Akkorden alle erwarteten Tasten zusammen halten. Die vorige Note darf noch gehalten sein. |
 

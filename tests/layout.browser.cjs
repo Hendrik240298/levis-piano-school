@@ -1,6 +1,7 @@
 // Layout regression for the full-height practice screen: no page scroll,
-// collapsible chrome, draggable divider, swappable panes and notation zoom
-// that follows the pane height. Run after npm run build (see test:browser).
+// collapsible chrome, draggable divider, swappable panes, notation zoom that
+// is capped by pane height (never clipped) and bar count (about four bars),
+// piano-proportioned keys, and two-finger pinch zoom. Run after npm run build.
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -26,10 +27,16 @@ const metrics = page => page.evaluate(() => {
   const zoomer = document.querySelector('#score .zoomer');
   const score = document.getElementById('score');
   const stream = document.querySelector('#score .stream-score');
+  const keys = document.getElementById('keyboard');
   const style = getComputedStyle(zoomer);
   const zoom = Number((style.transform.match(/matrix\(([\d.]+)/) || [0, 1])[1]);
+  const visible = [...document.querySelectorAll('#score .measure-hit')].filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.x < innerWidth && r.x + r.width > 0;
+  }).length;
   return {
     zoom,
+    visibleBars: visible,
     scrollHeight: document.scrollingElement.scrollHeight,
     innerHeight: window.innerHeight,
     scrollWidth: document.scrollingElement.scrollWidth,
@@ -37,41 +44,58 @@ const metrics = page => page.evaluate(() => {
     scorePane: document.getElementById('pane-score').getBoundingClientRect().height,
     keysPane: document.getElementById('pane-keys').getBoundingClientRect().height,
     streamHeight: stream.getBoundingClientRect().height,
-    scoreContent: score.clientHeight - 14, // minus #score padding (10 top, 4 bottom)
-    panWidth: score.clientWidth - 2 * Math.round(parseFloat(getComputedStyle(score).paddingLeft)),
-    panClient: document.querySelector('#score .stream-pan').clientWidth,
+    scoreContent: score.clientHeight - 16, // minus #score padding (10 top, 6 bottom)
+    keysHeight: keys.getBoundingClientRect().height,
+    keysWidth: keys.getBoundingClientRect().width,
     chromeVisible: !!document.querySelector('.chrome').offsetParent,
     expandHidden: document.getElementById('expand').hidden,
+    expandX: document.getElementById('expand').getBoundingClientRect().x,
     countText: document.getElementById('count').textContent,
+    userZoom: JSON.parse(localStorage.getItem('lps:panes') || '{}').zoom,
   };
 });
 
-test('the practice screen fits one page with panes sharing the height', async t => {
+const pinch = (page, ratio) => page.evaluate(spread => {
+  const el = document.getElementById('score');
+  const fire = (type, id, x, y) => el.dispatchEvent(new PointerEvent(type, {
+    pointerId: id, pointerType: 'touch', isPrimary: id === 1, clientX: x, clientY: y, bubbles: true, cancelable: true,
+  }));
+  const cx = innerWidth / 2, cy = 300, base = 100;
+  fire('pointerdown', 1, cx - base, cy);
+  fire('pointerdown', 2, cx + base, cy);
+  const far = base * spread;
+  fire('pointermove', 1, cx - far, cy);
+  fire('pointermove', 2, cx + far, cy);
+  fire('pointerup', 1, cx - far, cy);
+  fire('pointerup', 2, cx + far, cy);
+}, ratio);
+
+test('the practice screen fits one page with piano-proportioned panes', async t => {
   const page = await open(t);
   const m = await metrics(page);
   assert.ok(m.scrollHeight <= m.innerHeight + 1, `document must not scroll vertically, got ${m.scrollHeight} > ${m.innerHeight}`);
   assert.ok(m.scrollWidth <= m.innerWidth + 1, 'document must not scroll horizontally');
-  assert.ok(m.scorePane > 150 && m.keysPane > 120, `panes must fill the screen (score ${m.scorePane}, keys ${m.keysPane})`);
-  assert.ok(Math.abs(m.streamHeight - m.scoreContent) <= 2, `stream must fill its pane (${m.streamHeight} vs ${m.scoreContent})`);
+  assert.ok(m.streamHeight <= m.scoreContent + 2, `stream must never be clipped (${m.streamHeight} vs ${m.scoreContent})`);
   assert.ok(m.zoom > 0.4, `notation must scale with the pane height, got ${m.zoom}`);
-  assert.ok(Math.abs(m.panClient * m.zoom - m.panWidth) <= 3, 'scaled notation must span the pane width');
+  assert.ok(m.visibleBars >= 3 && m.visibleBars <= 6, `about four bars should be visible, got ${m.visibleBars}`);
+  assert.ok(m.keysHeight > 40, 'keyboard must stay usable');
+  assert.ok(m.keysHeight <= m.keysWidth / 10 + 8, `keys keep piano proportions (height ${m.keysHeight} for width ${m.keysWidth})`);
   assert.match(m.countText, /\d+ \/ \d+/, 'locator carries the position beside the bar scrubber');
   assert.equal(await page.locator('#keyboard svg').isVisible(), true);
-  const keysBox = await page.locator('#keyboard').boundingBox();
-  assert.ok(keysBox.height > 100, `keyboard must fill its pane, got ${keysBox.height}`);
 });
 
 test('the chrome collapses for practice, restores, and is remembered', async t => {
   const page = await open(t);
   const openMetrics = await metrics(page);
   await page.locator('#collapse').click();
-  await page.waitForFunction(from => Math.round(document.querySelector('#score .stream-score').getBoundingClientRect().height) > from,
-    Math.round(openMetrics.streamHeight));
+  await page.waitForTimeout(300);
   const collapsed = await metrics(page);
   assert.equal(collapsed.chromeVisible, false, 'bar and settings drawer hide');
-  assert.equal(collapsed.expandHidden, false, 'rail offers to expand');
+  assert.equal(collapsed.expandHidden, false, 'the expand control appears');
+  assert.ok(collapsed.expandX > collapsed.innerWidth - 120, 'the expand control sits in the top-right corner');
   assert.ok(collapsed.keysPane > openMetrics.keysPane + 50, 'panes reclaim the chrome height');
-  assert.ok(collapsed.zoom > openMetrics.zoom, 'notation grows with the reclaimed height');
+  assert.ok(Math.abs(collapsed.zoom - openMetrics.zoom) < 0.02,
+    `notation size stays stable while collapsing (width-capped), ${openMetrics.zoom} → ${collapsed.zoom}`);
   assert.equal(await page.locator('#reset').isVisible(), true, 'reset stays reachable in the locator');
   assert.equal(await page.locator('#bar-slider').isVisible(), true, 'bar scrubber stays reachable');
   await page.reload();
@@ -84,7 +108,7 @@ test('the chrome collapses for practice, restores, and is remembered', async t =
   assert.ok(Math.abs(restored.keysPane - openMetrics.keysPane) < 2, 'panes return to their open-chrome size');
 });
 
-test('dragging the divider resizes the panes and persists', async t => {
+test('dragging the divider resizes the panes without changing notation size', async t => {
   const page = await open(t);
   const before = await metrics(page);
   const divider = await page.locator('#pane-divider').boundingBox();
@@ -92,10 +116,12 @@ test('dragging the divider resizes the panes and persists', async t => {
   await page.mouse.down();
   await page.mouse.move(divider.x + divider.width / 2, divider.y + 160, { steps: 8 });
   await page.mouse.up();
+  await page.waitForTimeout(300);
   const after = await metrics(page);
   assert.ok(after.scorePane > before.scorePane + 120, `the pane above the divider grows (${before.scorePane} → ${after.scorePane})`);
   assert.ok(after.keysPane < before.keysPane - 120, 'the pane below shrinks accordingly');
-  assert.ok(after.zoom > before.zoom, 'notation zoom follows the larger score pane');
+  assert.ok(Math.abs(after.zoom - before.zoom) < 0.02, 'notation zoom follows the width cap, not the pane height');
+  assert.ok(after.streamHeight <= after.scoreContent + 2, 'no clipping after resizing');
   await page.reload();
   await page.locator('#piece-title').filter({ hasText: 'Fünf Finger' }).waitFor();
   const reloaded = await metrics(page);
@@ -103,6 +129,19 @@ test('dragging the divider resizes the panes and persists', async t => {
   await page.locator('#pane-divider').dblclick();
   const centred = await metrics(page);
   assert.ok(Math.abs(centred.scorePane - centred.keysPane) < 4, 'double-tap restores the even split');
+});
+
+test('a small score pane shrinks the notation instead of clipping it', async t => {
+  const page = await open(t);
+  const divider = await page.locator('#pane-divider').boundingBox();
+  await page.mouse.move(divider.x + divider.width / 2, divider.y + divider.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(divider.x + divider.width / 2, divider.y - 240, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const m = await metrics(page);
+  assert.ok(m.scorePane <= 200, `the divider drag shrinks the score pane (got ${m.scorePane})`);
+  assert.ok(m.streamHeight <= m.scoreContent + 2, `notation must fit, ${m.streamHeight} vs ${m.scoreContent}`);
 });
 
 test('swap puts the keyboard above the score and is remembered', async t => {
@@ -129,6 +168,39 @@ test('swap puts the keyboard above the score and is remembered', async t => {
   assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('panes')).flexDirection), 'column');
 });
 
+test('pinch zoom enlarges the notation within the pane and double-tap resets', async t => {
+  const page = await open(t);
+  const before = await metrics(page);
+  await pinch(page, 1.6);
+  await page.waitForTimeout(200);
+  const pinched = await metrics(page);
+  assert.ok(pinched.zoom > before.zoom + 0.05, `pinch out must enlarge notation, ${before.zoom} → ${pinched.zoom}`);
+  assert.ok(pinched.streamHeight <= pinched.scoreContent + 2, 'pinched notation still fits its pane');
+  assert.ok(pinched.streamHeight > before.streamHeight, 'the staff system itself grows');
+  assert.ok(pinched.visibleBars <= before.visibleBars, 'zooming in never adds visible bars');
+  assert.ok(pinched.userZoom > 1, 'the pinch factor is persisted');
+  await page.reload();
+  await page.locator('#piece-title').filter({ hasText: 'Fünf Finger' }).waitFor();
+  const reloaded = await metrics(page);
+  assert.ok(Math.abs(reloaded.zoom - pinched.zoom) < 0.02, `the zoom level survives a reload (${pinched.zoom} → ${reloaded.zoom})`);
+  await page.locator('#score').dblclick();
+  await page.waitForTimeout(200);
+  const reset = await metrics(page);
+  assert.ok(Math.abs(reset.zoom - before.zoom) < 0.02, 'double-tap returns to the automatic size');
+});
+
+test('pinch in shrinks the notation and never seeks through stray taps', async t => {
+  const page = await open(t);
+  const before = await metrics(page);
+  const barBefore = await page.locator('#bar-slider').inputValue();
+  await pinch(page, 0.7);
+  await page.waitForTimeout(200);
+  const after = await metrics(page);
+  assert.ok(after.zoom < before.zoom - 0.05, `pinch in must shrink notation, ${before.zoom} → ${after.zoom}`);
+  assert.ok(after.visibleBars > before.visibleBars, 'zooming out shows more bars');
+  assert.equal(await page.locator('#bar-slider').inputValue(), barBefore, 'the pinch must not move the practice position');
+});
+
 test('page view zooms its single system into the pane without page scroll', async t => {
   const page = await open(t);
   await page.locator('[data-view="page"]').click();
@@ -141,20 +213,47 @@ test('page view zooms its single system into the pane without page scroll', asyn
       scrollHeight: document.scrollingElement.scrollHeight,
       innerHeight: window.innerHeight,
       zoomerHeight: zoomer.getBoundingClientRect().height,
-      scoreContent: score.clientHeight - 14,
+      scoreContent: score.clientHeight - 16,
       rows: document.querySelectorAll('#score .measure-hit').length,
+      pageLabelHidden: document.getElementById('page-label').hidden,
     };
   });
   assert.ok(m.rows > 0, 'page view renders a system');
   assert.ok(m.zoom > 0.4, `page view must scale with its pane, got ${m.zoom}`);
   assert.ok(m.zoomerHeight <= m.scoreContent + 2, 'the system fits its pane');
   assert.ok(m.scrollHeight <= m.innerHeight + 1, 'no vertical page scroll in page view');
+  assert.equal(m.pageLabelHidden, false, 'page view shows its row range');
 });
 
-test('a narrow phone screen still fits without scrolling', async t => {
+test('collapsed tempo mode keeps start and pause reachable in the locator', async t => {
+  const page = await open(t);
+  await page.locator('[data-mode="tempo"]').click();
+  await page.locator('#play').waitFor();
+  assert.equal(await page.locator('#play-mini').isVisible(), false, 'with the chrome open, the drawer holds the transport');
+  await page.locator('#collapse').click();
+  await page.waitForTimeout(250);
+  await page.locator('#play-mini').waitFor();
+  assert.equal(await page.locator('#play').isVisible(), false, 'the drawer transport is hidden with the chrome');
+  await page.locator('#play-mini').click();
+  assert.equal(await page.locator('#play-mini').getAttribute('aria-label'), 'Pause');
+  assert.equal(await page.locator('#play-mini-icon').getAttribute('d'), 'M7 5v10m6-10v10');
+  const position = await page.locator('#progress').getAttribute('value');
+  await page.waitForTimeout(150);
+  assert.notEqual(await page.locator('#progress').getAttribute('value'), position, 'playback runs while collapsed');
+  await page.locator('#play-mini').click();
+  assert.equal(await page.locator('#play-mini').getAttribute('aria-label'), 'Start', 'pause returns to the collapsed control');
+  await page.locator('#expand').click();
+  await page.locator('[data-mode="wait"]').click();
+  await page.locator('#collapse').click();
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('#play-mini').isVisible(), false, 'wait mode has no transport, even collapsed');
+});
+
+test('a narrow phone screen still fits with about two bars', async t => {
   const page = await open(t, { width: 390, height: 844 });
   const m = await metrics(page);
   assert.ok(m.scrollHeight <= m.innerHeight + 1, `390px portrait must fit, got ${m.scrollHeight} vs ${m.innerHeight}`);
-  assert.ok(m.scorePane > 118 && m.keysPane > 86, 'both panes keep their minimum height');
+  assert.ok(m.scorePane > 118 && m.keysPane > 96, 'both panes keep their minimum height');
   assert.ok(m.streamHeight <= m.scoreContent + 2, 'stream fits');
+  assert.ok(m.visibleBars >= 1 && m.visibleBars <= 4, `about two bars on a phone, got ${m.visibleBars}`);
 });
