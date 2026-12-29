@@ -23,9 +23,9 @@ Der Container läuft ohne Root als UID/GID `1000:1000`. Das Host-Datenverzeichni
 
 ## Bestehenden Stack aktualisieren
 
-1. Router-Weiterleitung des App-Ports entfernen. Prüfen, dass `build` auf den gewünschten App-Checkout zeigt und `/data` weiterhin exakt dasselbe bestehende Datenverzeichnis verwendet.
+1. Prüfen, dass `build` auf den freigegebenen App-Checkout zeigt und `/data` weiterhin exakt dasselbe bestehende Datenverzeichnis verwendet. Router- und Proxy-Konfiguration sind nicht Teil dieses App-Updates.
 2. Für eine konsistente Sicherung den App-Dienst stoppen und das **gesamte** Datenverzeichnis in eine geschützte Sicherung kopieren. Es enthält Konten, Sitzungsschlüssel, MIDI-/Audio-Dateien, Spielverlauf und Feedback. Nichts davon ins Git übernehmen. Für einen Rollback das alte Image und die Sicherung behalten; bei Datenformatänderungen nicht alte und neue App auf demselben Verzeichnis mischen.
-3. In der Stack-Datei Image-Version und Build-Quelle abgleichen, `ALLOW_SETUP` weglassen oder auf `false` setzen und alte Healthcheck-Überschreibungen auf `/api/health` umstellen bzw. entfernen. Die bestehende Datenbindung unverändert übernehmen. Für einen Reverse Proxy auf demselben Host an `127.0.0.1` binden; in einem gemeinsamen privaten Container-Netz den App-Port überhaupt nicht veröffentlichen.
+3. In der Stack-Datei Image-Version und Build-Quelle abgleichen, `ALLOW_SETUP` weglassen oder auf `false` setzen und alte Healthcheck-Überschreibungen auf `/api/health` umstellen bzw. entfernen. Die bestehende Datenbindung unverändert übernehmen. Bei einem bestehenden lokalen HTTP-Stack das bisherige Host-IP/Port-Paar beibehalten, `COOKIE_SECURE=false` setzen und kein HTTPS im Container einrichten. Eine abweichende Proxy-Konfiguration ist eine separate Änderung.
 4. Im Verzeichnis des bestehenden Stacks: `docker compose config --quiet`, dann `docker compose up -d --build` und `docker compose ps`. Kein `down -v`. Durch den Proxy bzw. auf der privaten Adresse `/api/health` abrufen und danach Anmeldung, vorhandenes Stück, „Zuletzt gespielt“ und Feedback prüfen. Bei einem Fehler Daten nicht zurücksetzen; zuerst Logs und Mount prüfen.
 
 ## HTTPS und iPad
