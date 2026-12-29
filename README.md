@@ -1,6 +1,6 @@
 # Levi's Piano School
 
-Ein schlankes Klavier-Übepult für den Browser: MIDI-Datei öffnen, Noten mitlesen und am Digitalpiano im eigenen Tempo üben. Alles läuft lokal auf dem Gerät – ohne Konto, Server oder Upload.
+Ein schlankes Klavier-Übepult für den Browser: MIDI-Datei öffnen, Noten mitlesen und am Digitalpiano im eigenen Tempo üben. Als eigenständige Datei läuft alles lokal auf dem Gerät – ohne Konto, Server oder Upload. Optional gibt es einen Server-Modus mit Konten, geteiltem Katalog und Feedback (siehe unten).
 
 ### [⬇ HTML herunterladen](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html)
 
@@ -41,6 +41,29 @@ Auf dem iPad unterstützt Safari kein Web MIDI. Dort eine Web-MIDI-fähige Brows
 
 Die Statuszeile unter den Noten zeigt zum Beispiel `C5 · Kanal 1 · angenommen` oder `wartet auf …`. Kommt dort trotz Tastendruck keine neue Note an, ist die MIDI-Verbindung oder der gewählte Eingang zu prüfen.
 
+## Server-Modus: Konten, Katalog, Feedback
+
+`server/server.mjs` liefert die Seite aus und ergänzt sie um Funktionen für den Betrieb im Netz. Die eigenständige Datei bleibt unverändert; die neuen Knöpfe erscheinen nur, wenn die Seite vom Server kommt.
+
+- **Konten nur mit Einladung:** Beim ersten Start legt die **Ersteinrichtung** das Admin-Konto an (Benutzername + langer Schlüssel). Admins erstellen im Katalog unter **Verwaltung** Einladungsschlüssel und geben sie weiter. Eingeladene registrieren sich mit Benutzername + Einladungsschlüssel; dieser Schlüssel ist danach ihr Zugangsschlüssel. Schlüssel werden nur als SHA-256-Hash gespeichert. Nach 5 Fehlversuchen ist die Anmeldung 10 Minuten gesperrt.
+- **Katalog:** Angemeldete Nutzer laden MIDI-Dateien (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen die Dateien: MIDI per **Üben** direkt ins Übepult laden, Audio per **Anhören** abspielen. Löschen dürfen Admins und die hochladende Person.
+- **Feedback:** Der Knopf **Feedback** im Hauptmenü speichert jeden Eintrag mit Datum und Benutzername in `data/feedback.md`. Admins können die Datei unter **Verwaltung → Feedback ansehen** öffnen.
+- **Daten:** Alles liegt im Volume `data/`: `users.json`, `invites.json`, `music.json`, `music/`, `feedback.md`, `session.key`. `data/` gehört nicht ins Git.
+
+### Mit Docker starten
+
+```bash
+docker compose up -d --build
+```
+
+Die App läuft dann auf Port `8087` des Hosts (Container-Port `8086`), die Daten liegen in `./data`. Beim ersten Aufruf erscheint die Ersteinrichtung. Für den Zugriff aus dem Internet die App nur über HTTPS veröffentlichen (Reverse Proxy mit TLS) und dort `COOKIE_SECURE: "true"` setzen; ohne HTTPS sind Zugangsschlüssel und Sitzung im Klartext unterwegs.
+
+Ohne Docker reicht auch Node:
+
+```bash
+npm run build && DATA_DIR=./data npm start
+```
+
 ## Bedienung
 
 | Bereich | Wirkung |
@@ -62,7 +85,7 @@ Die Statuszeile unter den Noten zeigt zum Beispiel `C5 · Kanal 1 · angenommen`
 - Die Notenschrift ist für die Übungsansicht vereinfacht. Vorzeichen werden als Kreuz oder Auflösungszeichen gezeigt, nicht als Schlüssel-Tonart; enharmonische Schreibweisen werden aus den MIDI-Tönen nicht abgeleitet. Takte mit übergebundenen Noten werden mit Haltebogen dargestellt.
 - Die Handaufteilung wird aus Spurnamen wie `Right`/`Left` abgeleitet und sonst anhand der Tonhöhe um C4 geschätzt. MIDI-Dateien selbst enthalten keine Handangabe.
 - Web MIDI benötigt einen geeigneten Browser. Safari unterstützt es nicht; Chrome, Edge und andere Chromium-basierte Browser sowie MIDIWeb Browser auf dem iPad können es bereitstellen.
-- Die MIDI-Datei bleibt vollständig im Browser und wird nicht an einen Server übertragen.
+- Die MIDI-Datei bleibt im eigenständigen Betrieb vollständig im Browser. Im Server-Modus werden hochgeladene Katalogdateien dagegen auf dem Server gespeichert und sind für alle Angemeldeten sichtbar.
 
 ## Entwicklung
 

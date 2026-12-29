@@ -677,6 +677,19 @@
     paint();
   });
   $('choose').addEventListener('click', () => $('file').click());
+  document.addEventListener('piano:open-score', e => {
+    const generation = ++importing;
+    $('choose').disabled = true;
+    $('file-error').hidden = true;
+    try {
+      const bytes = e.detail.bytes;
+      if (bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
+      openScore(e.detail.name, Piano.readMidi(bytes));
+    } catch (error) {
+      $('file-error').textContent = `Datei nicht geöffnet: ${error.message}`;
+      $('file-error').hidden = false;
+    } finally { if (generation === importing) $('choose').disabled = false; }
+  });
   $('demo').addEventListener('click', () => {
     importing++;
     $('choose').disabled = false;

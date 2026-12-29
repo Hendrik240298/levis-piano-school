@@ -1,0 +1,28 @@
+name: levis-piano-school
+
+# Hosted variant: accounts (username + long key), shared MIDI/audio catalogue,
+# feedback markdown. Run from this folder: docker compose up -d --build
+# Data lives in ./data (users, invites, music/, feedback.md, session.key).
+services:
+  app:
+    build: .
+    image: levis-piano-school:1.1.0
+    container_name: levis-piano-school
+    restart: unless-stopped
+    ports:
+      # 8087 auf dem Host, damit der alte statische Stack auf 8086 frei bleibt.
+      - "8087:8086"
+    volumes:
+      - ./data:/data
+    environment:
+      DATA_DIR: /data
+      # Öffentlich nur über HTTPS veröffentlichen und dann hier aktivieren:
+      # COOKIE_SECURE: "true"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8086/api/session"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

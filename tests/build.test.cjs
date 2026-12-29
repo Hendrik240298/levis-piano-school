@@ -7,7 +7,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'dist', 'index.html'), '
 test('ships one self-contained page with the expected branding', () => {
   assert.ok(html.startsWith('<!doctype html>'));
   assert.match(html, /<title>Levi's Piano School — MIDI am Klavier üben<\/title>/);
-  assert.match(html, /<span>Levi's Piano School<\/span><small>v1\.0\.1<\/small>/);
+  assert.match(html, /<span>Levi's Piano School<\/span><small>v1\.1\.0<\/small>/);
   assert.match(html, /rel="icon" href="data:image\/svg\+xml/);
   assert.doesNotMatch(html, /Prototyp/i);
   assert.doesNotMatch(html, /<script[^>]+\bsrc=/i);
@@ -24,7 +24,7 @@ test('embeds the notation font notices and complete runtime code', () => {
 });
 
 test('leaves no build markers or local paths in the artifact', () => {
-  for (const marker of ['/* STYLES */', '/* CORE */', '/* GLYPHS */', '/* SCORE */', '/* UI */', '<!-- BRAVURA LICENSE -->']) {
+  for (const marker of ['/* STYLES */', '/* CORE */', '/* GLYPHS */', '/* SCORE */', '/* UI */', '/* APP */', '<!-- BRAVURA LICENSE -->']) {
     assert.equal(html.includes(marker), false, marker);
   }
   assert.doesNotMatch(html, /["'(](?:\/home\/|\/Users\/|\/opt\/|[A-Za-z]:\\)/i);

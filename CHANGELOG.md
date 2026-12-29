@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 – 2026-12-29
+
+Server-Modus für den Betrieb im Heimnetz: Konten, geteilter Katalog und Feedback. Die eigenständige HTML-Datei bleibt unverändert nutzbar; die neuen Funktionen erscheinen nur, wenn die Seite über `server/server.mjs` ausgeliefert wird.
+
+- **Konten nur mit Einladung:** Benutzername und ein langer Zugangsschlüssel. Ersteinrichtung legt das Admin-Konto an; Admins erzeugen Einladungsschlüssel, die beim Registrieren zum persönlichen Zugangsschlüssel werden. Schlüssel werden nur als SHA-256-Hash gespeichert; Anmeldung mit HttpOnly-Sitzungscookie und Fehlversuchs-Sperre.
+- **Geteilter Katalog:** Angemeldete Nutzer laden MIDI- (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen, üben (MIDI) oder hören (Audio) die Dateien; Löschen dürfen Admins und die hochladende Person.
+- **Feedback:** Knopf im Hauptmenü; Einträge landen als Markdown in `data/feedback.md` (Datum, Benutzer, Text) für die spätere Auswertung. Admins können die Datei im Katalog unter „Verwaltung“ ansehen.
+- **Betrieb:** `server/` ohne npm-Abhängigkeiten, `Dockerfile` (mehrstufig, unprivilegierter Prozess) und `compose.yaml` mit Datenvolume `./data`.
+- Tests: Server-Endtests für Einrichtung, Sperre, Einladungen, Katalog und Feedback (`tests/server.test.cjs`).
+
 ## 1.0.1 – 2026-12-29
 
 - Warte-Modus bewertet nur die erwarteten Töne: Zusätzlich gehaltene oder gleichzeitig angeschlagene Tasten blockieren die nächste Note bzw. den Akkord nicht mehr.
