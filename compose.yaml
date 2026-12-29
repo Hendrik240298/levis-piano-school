@@ -6,23 +6,24 @@ name: levis-piano-school
 services:
   app:
     build: .
-    image: levis-piano-school:1.2.0
+    image: levis-piano-school:1.2.1
     container_name: levis-piano-school
     restart: unless-stopped
     ports:
-      # 8087 auf dem Host, damit der alte statische Stack auf 8086 frei bleibt.
-      - "8087:8086"
+      - "${PIANO_BIND_IP:-127.0.0.1}:${PIANO_HOST_PORT:-8087}:8086"
     volumes:
-      - ./data:/data
+      - type: bind
+        source: ${PIANO_DATA_DIR:-./data}
+        target: /data
+        bind:
+          create_host_path: false
     environment:
       DATA_DIR: /data
-      # Öffentlich nur über HTTPS veröffentlichen und dann hier aktivieren:
-      # COOKIE_SECURE: "true"
+      ALLOW_SETUP: ${ALLOW_SETUP:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     read_only: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8086/api/session"]
-      interval: 30s
-      timeout: 5s
-      retries: 3

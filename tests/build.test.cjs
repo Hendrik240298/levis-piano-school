@@ -3,11 +3,19 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'dist', 'index.html'), 'utf8');
+const { version } = require('../package.json');
+
+test('keeps the lockfile and downloadable app on the package version', () => {
+  const lock = require('../package-lock.json');
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+  assert.ok(html.includes(`<span>Levi's Piano School</span><small>v${version}</small>`));
+});
 
 test('ships one self-contained page with the expected branding', () => {
   assert.ok(html.startsWith('<!doctype html>'));
   assert.match(html, /<title>Levi's Piano School — MIDI am Klavier üben<\/title>/);
-  assert.match(html, /<span>Levi's Piano School<\/span><small>v1\.2\.0<\/small>/);
+  assert.match(html, /<html lang="de">/);
   assert.match(html, /rel="icon" href="data:image\/svg\+xml/);
   assert.doesNotMatch(html, /Prototyp/i);
   assert.doesNotMatch(html, /<script[^>]+\bsrc=/i);
@@ -24,7 +32,7 @@ test('embeds the notation font notices and complete runtime code', () => {
 });
 
 test('leaves no build markers or local paths in the artifact', () => {
-  for (const marker of ['/* STYLES */', '/* CORE */', '/* GLYPHS */', '/* SCORE */', '/* UI */', '/* APP */', '<!-- BRAVURA LICENSE -->']) {
+  for (const marker of ['/* STYLES */', '/* CORE */', '/* GLYPHS */', '/* SCORE */', '/* UI */', '/* APP */', '<!-- APP VERSION -->', '<!-- BRAVURA LICENSE -->']) {
     assert.equal(html.includes(marker), false, marker);
   }
   assert.doesNotMatch(html, /["'(](?:\/home\/|\/Users\/|\/opt\/|[A-Za-z]:\\)/i);

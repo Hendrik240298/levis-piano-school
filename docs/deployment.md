@@ -1,0 +1,45 @@
+# Betrieb und Update
+
+Der Docker-Modus ergänzt das Übepult um Anmeldung, Katalog und Feedback. Für einen privaten Testkreis: Zugriff über das Heimnetz oder ein privates VPN. **Den HTTP-App-Port nicht am Router weiterleiten.** Für normales Browser-Web-MIDI und den Schutz von Anmeldeschlüssel und Sitzung braucht der Browser eine vertrauenswürdige HTTPS-Adresse; ein VPN allein ändert den Browser-Ursprung nicht.
+
+## Neuinstallation auf demselben Rechner
+
+Im App-Checkout, ausgehend von einem **neuen** Datenverzeichnis:
+
+```bash
+sudo install -d -m 0700 -o 1000 -g 1000 ./data
+ALLOW_SETUP=true docker compose up -d --build
+```
+
+Das Beispiel ist nur auf `http://127.0.0.1:8087` erreichbar. Richte das erste Konto dort mit einem zufällig generierten, langen Zugangsschlüssel ein. Starte unmittelbar danach ohne Einrichtungsfreigabe neu:
+
+```bash
+ALLOW_SETUP=false docker compose up -d
+docker compose ps
+curl -fsS http://127.0.0.1:8087/api/health
+```
+
+Der Container läuft ohne Root als UID/GID `1000:1000`. Das Host-Datenverzeichnis muss bereits existieren und für diesen Nutzer zugänglich und beschreibbar sein. Es wird nicht automatisch umgechownt. Die Compose-Variablen `PIANO_DATA_DIR`, `PIANO_BIND_IP` und `PIANO_HOST_PORT` ändern Verzeichnis und Host-Bindung; Container-Port bleibt `8086`.
+
+## Bestehenden Stack aktualisieren
+
+1. Router-Weiterleitung des App-Ports entfernen. Prüfen, dass `build` auf den gewünschten App-Checkout zeigt und `/data` weiterhin exakt dasselbe bestehende Datenverzeichnis verwendet.
+2. Für eine konsistente Sicherung den App-Dienst stoppen und das **gesamte** Datenverzeichnis in eine geschützte Sicherung kopieren. Es enthält Konten, Sitzungsschlüssel, MIDI-/Audio-Dateien, Spielverlauf und Feedback. Nichts davon ins Git übernehmen. Für einen Rollback das alte Image und die Sicherung behalten; bei Datenformatänderungen nicht alte und neue App auf demselben Verzeichnis mischen.
+3. In der Stack-Datei Image-Version und Build-Quelle abgleichen, `ALLOW_SETUP` weglassen oder auf `false` setzen und alte Healthcheck-Überschreibungen auf `/api/health` umstellen bzw. entfernen. Die bestehende Datenbindung unverändert übernehmen. Für einen Reverse Proxy auf demselben Host an `127.0.0.1` binden; in einem gemeinsamen privaten Container-Netz den App-Port überhaupt nicht veröffentlichen.
+4. Im Verzeichnis des bestehenden Stacks: `docker compose config --quiet`, dann `docker compose up -d --build` und `docker compose ps`. Kein `down -v`. Durch den Proxy bzw. auf der privaten Adresse `/api/health` abrufen und danach Anmeldung, vorhandenes Stück, „Zuletzt gespielt“ und Feedback prüfen. Bei einem Fehler Daten nicht zurücksetzen; zuerst Logs und Mount prüfen.
+
+## HTTPS und iPad
+
+Hinter einem HTTPS-Reverse-Proxy `COOKIE_SECURE=true` und `PUBLIC_ORIGIN` auf den exakten externen Ursprung setzen, beispielsweise `https://piano.example.net` (kein Unterpfad). HTTP nicht parallel von außen erreichbar lassen. Ersteinrichtung dabei ausgeschaltet lassen und offen kommunizierte Zugangsschlüssel durch neue ersetzen. Setze Zugriffsbeschränkung und Anfragelimits vor die App; das Beispiel ist kein gehärteter öffentlicher Mehrbenutzerdienst.
+
+Teste im tatsächlich benutzten Browser, ob „MIDI verbinden“ das Keyboard anbietet. Ein erfolgreicher Gesundheitscheck ist kein MIDI-Test. Auf dem iPad einen passenden Web-MIDI-fähigen Browser bzw. die USB-MIDI-Bridge verwenden; prüfe Legato und schnelle Tonwiederholungen auch am realen Instrument.
+
+## Lokale Entwicklung ohne Container
+
+```bash
+npm ci
+npm test
+HOST=127.0.0.1 DATA_DIR=./data ALLOW_SETUP=true npm start
+```
+
+Auch hier Einrichtungsfreigabe nur auf dem privaten Rechner und nur bis zur ersten Einrichtung verwenden. Für die Standalone-HTML ist dieser Server nicht nötig.

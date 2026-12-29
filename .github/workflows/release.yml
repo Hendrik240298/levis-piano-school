@@ -25,7 +25,10 @@ jobs:
         run: npm ci
 
       - name: Build and test
-        run: npm test
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          npm test
+          git diff --exit-code -- dist/index.html
 
       - name: Publish downloadable single-file app
         env:
@@ -33,10 +36,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cp dist/index.html dist/levis-piano-school.html
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/levis-piano-school.html --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" dist/levis-piano-school.html \
-              --title "Levi's Piano School ${GITHUB_REF_NAME#v}" \
-              --generate-notes
-          fi
+          gh release create "$GITHUB_REF_NAME" dist/levis-piano-school.html \
+            --verify-tag --title "Levi's Piano School ${GITHUB_REF_NAME#v}" \
+            --generate-notes

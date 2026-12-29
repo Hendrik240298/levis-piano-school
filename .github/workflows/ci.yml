@@ -26,9 +26,37 @@ jobs:
       - name: Build and run tests
         run: npm test
 
+      - name: Verify that the checked-in HTML is current
+        run: git diff --exit-code -- dist/index.html
+
       - name: Upload the single-file page
         uses: actions/upload-artifact@v4
         with:
           name: levis-piano-school
           path: dist/index.html
           if-no-files-found: error
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose and build the image
+        run: |
+          docker compose config --quiet
+          docker build --tag levis-piano-school:ci .
+      - name: Run the image with a read-only root and disposable data
+        shell: bash
+        run: |
+          directory=$(mktemp -d)
+          sudo chown 1000:1000 "$directory"
+          container=$(docker run --detach --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --mount "type=bind,src=$directory,dst=/data" \
+            --env ALLOW_SETUP=true --publish 127.0.0.1::8086 levis-piano-school:ci)
+          trap 'docker logs "$container"; docker rm -f "$container"; sudo rm -rf -- "$directory"' EXIT
+          endpoint="http://$(docker port "$container" 8086/tcp)"
+          curl --retry 12 --retry-delay 1 --retry-connrefused --retry-all-errors --fail --silent --show-error \
+            "$endpoint/api/health" >/dev/null
+          test "$(docker exec "$container" id -u)" = 1000
+          page=$(curl --fail --silent --show-error "$endpoint/")
+          grep -q '<html lang="de" data-hosted="1">' <<< "$page"

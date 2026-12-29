@@ -54,17 +54,7 @@ Die Statuszeile unter den Noten zeigt zum Beispiel `C5 · Kanal 1 · angenommen`
 
 ### Mit Docker starten
 
-```bash
-docker compose up -d --build
-```
-
-Die App läuft dann auf Port `8087` des Hosts (Container-Port `8086`), die Daten liegen in `./data`. Beim ersten Aufruf erscheint die Ersteinrichtung. Für den Zugriff aus dem Internet die App nur über HTTPS veröffentlichen (Reverse Proxy mit TLS) und dort `COOKIE_SECURE: "true"` setzen; ohne HTTPS sind Zugangsschlüssel und Sitzung im Klartext unterwegs.
-
-Ohne Docker reicht auch Node:
-
-```bash
-npm run build && DATA_DIR=./data npm start
-```
+Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Daten liegen in `./data`. Die Ersteinrichtung ist standardmäßig deaktiviert und wird nur für die Einrichtung auf einem privaten Host bewusst aktiviert. Für Neuinstallation, Datenübernahme und Zugriff vom iPad siehe [Betrieb und Update](docs/deployment.md). Den App-Port nicht direkt am Router weiterleiten.
 
 ## Bedienung
 

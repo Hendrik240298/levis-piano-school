@@ -50,6 +50,11 @@ const markers = {
   '/* APP */': await read('app.js'),
 };
 let html = await read('index.html');
+const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version) || html.split('<!-- APP VERSION -->').length !== 2) {
+  throw new Error('Expected a valid package version and one version marker');
+}
+html = html.replace('<!-- APP VERSION -->', version);
 for (const [marker, content] of Object.entries(markers)) {
   if (html.split(marker).length !== 2) throw new Error(`Expected exactly one template marker: ${marker}`);
   html = html.replace(marker, () => `\n${content}`);

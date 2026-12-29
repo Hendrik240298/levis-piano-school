@@ -11,14 +11,13 @@ RUN npm run build
 
 # Stage 2: zero-dependency Node server plus the built page.
 FROM node:22-alpine
-RUN apk add --no-cache su-exec
 WORKDIR /app
 ENV NODE_ENV=production PORT=8086 DATA_DIR=/data
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 COPY server ./server
 COPY --from=build /app/dist ./dist
+RUN mkdir -m 0700 /data && chown node:node /data
+USER node
 EXPOSE 8086
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD wget -q -O /dev/null http://127.0.0.1:8086/api/session || exit 1
-ENTRYPOINT ["docker-entrypoint.sh"]
+  CMD wget -q -O /dev/null http://127.0.0.1:8086/api/health || exit 1
 CMD ["node", "server/server.mjs"]
