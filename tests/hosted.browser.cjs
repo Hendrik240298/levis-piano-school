@@ -1023,6 +1023,38 @@ test('later anchors preserve prefixes and reverting restores derived suggestions
   assert.deepEqual(await overrides(), {});
 });
 
+test('an unsuggested single note can be tapped to add a manual finger anchor', async t => {
+  const bytes = handSequenceMidi([60, 61, 84, 62, 64], [48, 50, 52, 53, 55]);
+  const { page, url, scoreDigits, nextSave, overrides } = await realFingering(t, true, bytes);
+  const initial = await (await page.request.get(url)).json();
+  assert.equal(initial.digits[5], '0', 'the isolated C6 has no automatic finger');
+  const placeholder = scoreDigits.and(page.locator('[data-note="5"]'));
+  await placeholder.waitFor();
+  assert.equal(await placeholder.textContent(), '+');
+  await placeholder.click();
+  const picker = page.getByRole('dialog', { name: 'Fingersatz für diese Note' });
+  await picker.waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#score .notes[data-note="5"] .fingering-hit').click();
+  await picker.waitFor();
+  const saved = nextSave(1);
+  await picker.getByRole('button', { name: '1', exact: true }).click();
+  await saved;
+  await placeholder.filter({ hasText: '1' }).waitFor();
+  assert.match(await placeholder.getAttribute('class'), /is-custom/);
+  assert.deepEqual(await overrides(), { 5: 1 });
+  await placeholder.click();
+  const reverted = nextSave(null);
+  await picker.getByRole('button', { name: 'Vorschlag', exact: true }).click();
+  await reverted;
+  await placeholder.filter({ hasText: '+' }).waitFor();
+  assert.equal(await placeholder.getAttribute('class'), 'fingering-number is-empty');
+  assert.deepEqual(await overrides(), {});
+  await page.locator('#score .notes[data-note="5"]').press('Enter');
+  await picker.waitFor();
+  await page.keyboard.press('Escape');
+});
+
 test('a queued finger choice cannot be saved under a different account cookie', { timeout: 10000 }, async t => {
   const { page, base, credentials, url, choose, nextSave, overrides } = await realFingering(t);
   const committed = deferred(), release = deferred();

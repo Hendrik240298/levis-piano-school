@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1 – 2026-12-30
+
+- **Fingersatz auch ohne automatischen Vorschlag:** Bei einer Einzelnote ohne Ziffer erscheint jetzt ein `+`. Die Note oder das `+` öffnet denselben Fingerdialog; die manuelle Wahl wird wie jeder andere Anker gespeichert und wirkt auf die folgenden Vorschläge. **Vorschlag** stellt wieder den leeren Ausgangszustand her.
+- Die Noteneingabe hat eine eigene Touchfläche und ist per Tastatur bedienbar. Akkorde und reine Fortsetzungsstimmen übergebundener Noten bleiben davon ausgenommen; nur die Stimme mit dem tatsächlichen Anschlag ist editierbar.
+- Das Speicherformat und die automatischen Grundregeln bleiben unverändert. Bestehende Stücke und Fingersatz-Korrekturen funktionieren ohne Umwandlung.
+
 ## 1.9.0 – 2026-12-30
 
 - **Fingersatz mit Ankern:** Eine selbst gewählte Ziffer wird jetzt zum Ausgangspunkt für die folgenden Vorschläge derselben Hand und Phrase. Frühere Noten bleiben unverändert; spätere eigene Ziffern bleiben weitere feste Anker. Beim Zurückkehren zum Vorschlag wird die betroffene Folge wieder automatisch berechnet.

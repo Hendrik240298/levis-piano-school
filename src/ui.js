@@ -834,8 +834,8 @@
   });
   $('reset').addEventListener('click', () => { picking = null; syncRange(); seek(loop?.first ?? 0, true); });
   function pickMeasure(e) {
-    // A tapped finger digit edits the suggestion; it must not seek or pick loops.
-    if (e.target.closest('.fingering-number')) return;
+    // An editable note or its digit must not seek or pick loops.
+    if (e.target.closest('[data-note]')) return;
     const node = e.target.closest('[data-bar].measure-hit');
     if (!node) return;
     const bar = Number(node.dataset.bar);
@@ -1132,8 +1132,15 @@
     }
     elScore.addEventListener('click', e => {
       if (!record?.fingering || !fingeringDigits) return;
-      const digit = e.target.closest('.fingering-number');
+      const digit = e.target.closest('[data-note]');
       if (!digit || digit.dataset.note === undefined) return;
+      openFingerPicker(digit.getBoundingClientRect(), Number(digit.dataset.note));
+    });
+    elScore.addEventListener('keydown', e => {
+      if (!['Enter', ' '].includes(e.key) || !record?.fingering || !fingeringDigits) return;
+      const digit = e.target.closest('[data-note]');
+      if (!digit || digit.dataset.note === undefined) return;
+      e.preventDefault();
       openFingerPicker(digit.getBoundingClientRect(), Number(digit.dataset.note));
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFingerPicker(); });

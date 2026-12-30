@@ -41,6 +41,49 @@ test('fingering uses clearly named hands, looks ahead through scales and skips c
   assert.equal(suggestFingers(ambiguous), null);
 });
 
+test('blank fingering placeholders stay limited to single-note attacks', () => {
+  const Piano = lib();
+  const score = Piano.makeScore({ ppq: 96, notes: [
+    { track: 0, pitch: 60, start: 0, end: 96 }, { track: 0, pitch: 64, start: 0, end: 96 },
+    { track: 1, pitch: 48, start: 0, end: 96 }, { track: 0, pitch: 62, start: 96, end: 192 },
+    { track: 1, pitch: 50, start: 96, end: 192 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const scoreScript = fs.readFileSync(path.join(root, 'src', 'score.js'), 'utf8');
+  const glyphs = new Proxy({}, { get: () => [0, 10, 'M0 0'] });
+  const engraver = vm.runInNewContext(`${scoreScript}\nEngraver`, { GLYPHS: glyphs });
+  const markup = engraver.row(engraver.systems(score, 1000)[0], score, 1000, 'both', null, '00000', null);
+  const targets = [...markup.matchAll(/class="fingering-number[^"]*" data-note="(\d+)"/g)].map(match => Number(match[1])).sort((a, b) => a - b);
+  assert.deepEqual(targets, [0, 3, 4], 'the right-hand chord gets no placeholder or editable note target');
+  assert.equal((markup.match(/class="fingering-number is-empty"/g) ?? []).length, 3);
+});
+
+test('fingering editing follows the attacking voice beside a tied continuation', () => {
+  const Piano = lib();
+  const score = Piano.makeScore({ ppq: 96, notes: [
+    { track: 0, pitch: 60, start: 0, end: 768 },
+    { track: 0, pitch: 64, start: 384, end: 480 },
+  ], names: new Map([[0, 'Right Hand']]) });
+  const scoreScript = fs.readFileSync(path.join(root, 'src', 'score.js'), 'utf8');
+  const glyphs = new Proxy({}, { get: () => [0, 10, 'M0 0'] });
+  const engraver = vm.runInNewContext(`${scoreScript}\nEngraver`, { GLYPHS: glyphs });
+  const secondBar = engraver.systems(score, 1000)[0][1];
+  assert.equal(secondBar.bar.index, 1);
+  const markup = engraver.row([secondBar], score, 1000, 'both', null, '00', null);
+  const groups = markup.match(/<g class="notes[^>]*>[\s\S]*?<\/g>/g) ?? [];
+  assert.equal(groups.length, 2, 'the continuation and shorter attack remain separate duration voices');
+  const continuation = groups.find(group => group.includes('data-continuation') && !group.includes('data-attack'));
+  assert.ok(continuation, 'the tied note has a continuation-only voice');
+  assert.doesNotMatch(continuation, /fingering-editable|data-note|fingering-hit|role="button"|tabindex="0"/);
+  const editable = groups.filter(group => group.includes('fingering-editable'));
+  assert.equal(editable.length, 1, 'only the attacking voice is editable');
+  assert.match(editable[0], /data-attack/);
+  assert.doesNotMatch(editable[0], /data-continuation/);
+  assert.match(editable[0], /data-note="1" role="button" tabindex="0"/);
+  assert.equal((editable[0].match(/class="fingering-hit"/g) ?? []).length, 1);
+  assert.equal((markup.match(/class="fingering-number/g) ?? []).length, 1);
+  assert.match(markup, /<text class="fingering-number is-empty" data-note="1"[^>]*>\+<\/text>/);
+});
+
 test('a finger override anchors only the following notes in its hand and phrase', async () => {
   const Piano = lib();
   const { suggestFingers } = await import('../server/fingering.mjs');

@@ -225,6 +225,9 @@ const Engraver = (() => {
         }
         for (const r of rests) graphic += `<g class="${styleFor(r.hand)}">${rest(r.len, at, d[r.hand])}</g>`;
         for (const h of ['right', 'left']) {
+          const attacks = notes.filter(n => n.hand === h && n.attack);
+          const noteIndex = attacks.length === 1 ? attacks[0].fingerIndex : null;
+          const editable = digits && noteIndex != null && (hand === 'both' || hand === h);
           const voices = new Map();
           for (const note of notes) if (note.hand === h) {
             const len = note.end - tick;
@@ -234,8 +237,13 @@ const Engraver = (() => {
           let voice = 0;
           for (const [len, ns] of voices) {
             const nx = at + Math.min(voice++, 2) * 4;
-            graphic += `<g class="notes ${styleFor(h)}" data-tick="${tick}" data-staff="${h}"${ns.some(n => n.attack) ? ' data-attack' : ''}${ns.some(n => !n.attack) ? ' data-continuation' : ''}>`;
+            const voiceEditable = editable && ns.some(n => n.attack && n.fingerIndex === noteIndex);
+            graphic += `<g class="notes ${styleFor(h)}${voiceEditable ? ' fingering-editable' : ''}" data-tick="${tick}" data-staff="${h}"${ns.some(n => n.attack) ? ' data-attack' : ''}${ns.some(n => !n.attack) ? ' data-continuation' : ''}${voiceEditable ? ` data-note="${noteIndex}" role="button" tabindex="0" aria-label="Fingersatz für diese Note ändern"` : ''}>`;
             graphic += chord(ns, len, h, nx, d[h], acc[h]);
+            if (voiceEditable) {
+              const ys = ns.map(n => d[h] - (diatonic(n.pitch) - base[h]) * Y_STEP);
+              graphic += `<rect class="fingering-hit" x="${nx - 16}" y="${Math.min(...ys) - 16}" width="32" height="${Math.max(...ys) - Math.min(...ys) + 32}" fill="transparent"/>`;
+            }
             for (const n of ns) {
               const y = d[h] - (diatonic(n.pitch) - base[h]) * Y_STEP;
               if (n.tieFrom === 'bar') graphic += tie(x, nx - 6, y, 'in');
@@ -244,14 +252,10 @@ const Engraver = (() => {
             }
             graphic += '</g>';
           }
-          if (digits && (hand === 'both' || hand === h)) {
-            const attacks = notes.filter(n => n.hand === h && n.attack);
-            const noteIndex = attacks.length === 1 ? attacks[0].fingerIndex : null;
-            const digit = noteIndex == null ? null : digits[noteIndex];
-            if (digit && /^[1-5]$/.test(digit)) {
-              const y = h === 'right' ? 14 : d.height - 6;
-              graphic += `<text class="fingering-number${custom?.has(noteIndex) ? ' is-custom' : ''}" data-note="${noteIndex}" x="${at}" y="${y}" text-anchor="middle">${digit}</text>`;
-            }
+          if (editable) {
+            const digit = digits[noteIndex], suggested = /^[1-5]$/.test(digit);
+            const y = h === 'right' ? 14 : d.height - 6;
+            graphic += `<text class="fingering-number${custom?.has(noteIndex) ? ' is-custom' : ''}${suggested ? '' : ' is-empty'}" data-note="${noteIndex}" x="${at}" y="${y}" text-anchor="middle">${suggested ? digit : '+'}</text>`;
           }
         }
       });
