@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, mkdirSync, renameSync, readdirSync } = require('node:fs');
-const { createHash, randomBytes } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 
@@ -579,4 +579,227 @@ test('multipart parser keeps tricky filenames intact', async () => {
   assert.equal(parts[0].name, 'file');
   assert.equal(parts[0].filename, 'A "quoted" name.mp3');
   assert.equal(parts[0].data.toString(), 'BODY BYTES');
+});
+
+const PRACTICE = '/api/practice';
+function practiceTake(pieceId, overrides = {}) {
+  return {
+    id: randomUUID(), pieceId, startedAt: Date.parse('2026-03-01T22:59:55.000Z'), seq: 0,
+    state: { bar: 2, positionMs: 1250, loop: [2, 4], hand: 'left', mode: 'wait', pace: 'free', rate: 0.75 },
+    events: [], ...overrides,
+  };
+}
+function postPractice(user, json) { return user.call('POST', PRACTICE, { json }); }
+async function getPractice(user, suffix) {
+  const response = await user.call('GET', `${PRACTICE}/${suffix}`);
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+test('practice resume restores the newest session after retries and restart', async () => {
+  let server = await startServer();
+  const { dataDir } = server;
+  try {
+    const user = await setup(server.base);
+    const piece = await upload(user, 'Üben.mid');
+    const otherPiece = await upload(user, 'Second.mid');
+    const older = practiceTake(piece.id, { events: [[0, 0x94, 60, 90, 2, 'advance', 1250]] });
+    const newer = practiceTake(piece.id, { startedAt: older.startedAt + 500, state: { ...older.state, bar: 3 } });
+    const other = practiceTake(otherPiece.id);
+    assert.equal((await postPractice(user, other)).status, 200);
+    assert.equal((await postPractice(user, newer)).status, 200);
+    assert.equal((await postPractice(user, older)).status, 200);
+    const append = { ...older, seq: 1, state: { ...older.state, bar: 4 }, events: [[120, 0x84, 60, 0, 2, null, null]] };
+    assert.equal((await postPractice(user, append)).status, 200);
+    assert.equal((await postPractice(user, append)).status, 200);
+    assert.equal((await postPractice(user, older)).status, 200);
+
+    const previous = await getPractice(user, 'resume');
+    assert.deepEqual(previous.items.map(({ pieceId }) => pieceId), [piece.id, otherPiece.id]);
+    assert.deepEqual(previous.items[0], { pieceId: piece.id, title: 'Üben', updatedAt: previous.items[0].updatedAt, state: newer.state });
+    assert.ok(Number.isSafeInteger(previous.items[0].updatedAt));
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir, allowSetup: 'false' });
+    const restarted = client(server.base);
+    restarted.cookie = user.cookie;
+    assert.equal((await restarted.call('GET', '/api/health')).status, 200);
+    assert.equal((await postPractice(restarted, append)).status, 200);
+    assert.deepEqual(await getPractice(restarted, 'resume'), previous);
+  } finally { await server.stop(); }
+});
+
+test('practice stats aggregate onsets by piece and split active time across local midnight', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const user = await setup(base);
+    const piece = await upload(user, 'Üben.mid');
+    const browsing = await upload(user, 'Browse.mid');
+    const take = practiceTake(piece.id, { events: [
+      [0, 0x94, 60, 90, 2, 'wrong', 1250], [1000, 0x84, 60, 100, 2, null, null],
+      [2000, 0xb4, 64, 127, 2, null, null], [10000, 0x95, 62, 100, 2, 'wrong', 1500],
+      [40000, 0x95, 64, 100, 3, 'early', 2000], [70001, 0x91, 65, 75, 4, 'waiting', 2250],
+      [80000, 0x91, 65, 0, 4, null, null], [81000, 0xb1, 123, 0, 4, null, null],
+    ] });
+    assert.equal((await postPractice(user, take)).status, 200);
+    assert.equal((await postPractice(user, { ...take, seq: 1, state: { ...take.state, mode: 'tempo' }, events: [] })).status, 200);
+    assert.equal((await postPractice(user, practiceTake(piece.id, {
+      startedAt: take.startedAt + 100000, events: [[0, 0x9f, 60, 75, 4, 'wrong', null]],
+    }))).status, 200);
+    assert.equal((await postPractice(user, practiceTake(browsing.id))).status, 200);
+    const pieces = [{ pieceId: piece.id, title: 'Üben', notes: 5, activeMs: 40000, wrongBars: [{ bar: 2, count: 2 }, { bar: 4, count: 1 }] }];
+    assert.deepEqual(await getPractice(user, 'stats?tz=Europe%2FBerlin'), {
+      pieces, days: [{ day: '2026-03-02', notes: 4, activeMs: 35000 }, { day: '2026-03-01', notes: 1, activeMs: 5000 }], idleGapMs: 30000,
+    });
+    assert.deepEqual(await getPractice(user, 'stats'), {
+      pieces, days: [{ day: '2026-03-01', notes: 5, activeMs: 40000 }], idleGapMs: 30000,
+    });
+    for (const tz of ['Invalid/Zone', '%2B01%3A00', 'UTC&tz=UTC']) {
+      assert.equal((await user.call('GET', `${PRACTICE}/stats?tz=${tz}`)).status, 400);
+    }
+  } finally { await stop(); }
+});
+
+test('practice export retains exact evidence after restart and is private even from admins', async () => {
+  let server = await startServer();
+  const { dataDir } = server;
+  try {
+    const admin = await setup(server.base);
+    const user = await register(server.base, 'Levi', await invite(admin));
+    const piece = await upload(admin, 'Private evidence.mid');
+    const take = practiceTake(piece.id, { events: [[0.5, 0x9f, 60, 90, 2, 'wrong', null]] });
+    const append = { ...take, seq: 1, events: [[200, 0xbf, 64, 127, 2, null, null], [300, 0x8f, 60, 4, 2, null, 1260.5]] };
+    assert.equal((await postPractice(user, take)).status, 200);
+    assert.deepEqual((await Promise.all([postPractice(user, append), postPractice(user, append)])).map(res => res.status), [200, 200]);
+    assert.equal((await postPractice(admin, take)).status, 200); // The same UUID is independent for another account.
+    assert.deepEqual((await getPractice(admin, 'export')).takes[0].events, take.events);
+    assert.equal((await admin.call('DELETE', `/api/music/${piece.id}`)).status, 200);
+    assert.deepEqual(await getPractice(user, 'resume'), { items: [] });
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir, allowSetup: 'false' });
+    const restarted = client(server.base);
+    restarted.cookie = user.cookie;
+    assert.equal((await postPractice(restarted, append)).status, 200); // A committed retry still acknowledges a deleted piece.
+    const response = await restarted.call('GET', `${PRACTICE}/export`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-disposition'), /^attachment;.*\.json/);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    assert.deepEqual(await response.json(), {
+      version: 1, eventFields: ['elapsedMs', 'status', 'data1', 'data2', 'bar', 'result', 'scoreMs'], idleGapMs: 30000,
+      takes: [{ id: take.id, pieceId: piece.id, title: piece.name, startedAt: take.startedAt, state: append.state, events: take.events.concat(append.events) }],
+    });
+    assert.equal((await getPractice(restarted, 'stats')).pieces[0].title, piece.name);
+    const renewedAdmin = client(server.base);
+    renewedAdmin.cookie = admin.cookie;
+    assert.equal((await renewedAdmin.call('DELETE', '/api/admin/users/Levi')).status, 200);
+    const recreated = await register(server.base, 'Levi', await invite(renewedAdmin));
+    assert.deepEqual((await getPractice(recreated, 'export')).takes, []);
+    for (const suffix of ['resume', 'stats', 'export']) {
+      assert.equal((await client(server.base).call('GET', `${PRACTICE}/${suffix}`)).status, 401);
+    }
+  } finally { await server.stop(); }
+});
+
+test('practice validation rejects sequence gaps, mismatched identities and invalid evidence', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const user = await setup(base);
+    const piece = await upload(user);
+    const otherPiece = await upload(user, 'Other.mid');
+    const audio = await upload(user, 'Audio.mp3', Buffer.from([1]));
+    const on = [100, 0x9a, 60, 90, 2, 'wrong', null];
+    const take = practiceTake(piece.id, { events: [on] });
+    assert.equal((await postPractice(client(base), take)).status, 401);
+    assert.equal((await postPractice(user, { ...take, account: 'OtherUser' })).status, 401);
+    assert.equal((await user.call('POST', PRACTICE, { json: take, headers: { origin: 'https://other.example.invalid' } })).status, 403);
+    assert.equal((await user.call('POST', PRACTICE, { body: '{}', headers: { 'content-type': 'text/plain' } })).status, 415);
+    assert.equal((await user.call('POST', PRACTICE, { body: Buffer.alloc(128 * 1024 + 1, 0x20), headers: { 'content-type': 'application/json' } })).status, 413);
+    assert.equal((await postPractice(user, { ...take, pieceId: audio.id })).status, 404);
+    assert.equal((await postPractice(user, { ...take, pieceId: '0123456789ab' })).status, 404);
+    assert.equal((await postPractice(user, { ...take, seq: 1 })).status, 409);
+    for (const patch of [
+      { id: '../../bad' }, { id: `${take.id}\n` }, { pieceId: `${piece.id}\n` }, { startedAt: -1 }, { seq: 0.5 },
+      { accountId: 'do-not-accept' }, { state: { ...take.state, bar: 0 } }, { state: { ...take.state, loop: [4, 2] } },
+      { state: { ...take.state, rate: 0.9 } }, { state: { ...take.state, hand: 'middle' } }, { state: { ...take.state, positionMs: -1 } },
+      { events: [[100, 0xf0, 60, 1, 2, null, null]] }, { events: [[100, 0x90, 128, 1, 2, null, null]] },
+      { events: [[100, 0x90, 60, 1, 2, 'unknown', null]] }, { events: [[100, 0xb0, 7, 127, 2, null, null]] },
+      { events: [on, [99, 0x81, 60, 1, 2, null, null]] }, { events: Array.from({ length: 2049 }, () => on) },
+    ]) {
+      assert.equal((await postPractice(user, { ...take, ...patch })).status, 400, Object.keys(patch).join('/'));
+    }
+    assert.deepEqual((await getPractice(user, 'export')).takes, []);
+    assert.equal((await postPractice(user, { ...take, account: 'Admin' })).status, 200);
+    assert.equal((await postPractice(user, { ...take, pieceId: otherPiece.id })).status, 409);
+    assert.equal((await postPractice(user, { ...take, startedAt: take.startedAt + 1 })).status, 409);
+    assert.equal((await postPractice(user, { ...take, state: { ...take.state, bar: 3 } })).status, 409);
+    assert.equal((await postPractice(user, { ...take, seq: 2 })).status, 409);
+    assert.equal((await postPractice(user, { ...take, seq: 1, events: [[99, 0x81, 60, 1, 2, null, null]] })).status, 400);
+    assert.deepEqual((await getPractice(user, 'export')).takes[0].events, [on]);
+  } finally { await stop(); }
+});
+
+test('a missing committed practice file fails closed without accepting a replacement take', async () => {
+  const { base, dataDir, stop } = await startServer();
+  try {
+    const user = await setup(base);
+    const piece = await upload(user);
+    const take = practiceTake(piece.id, { events: [[100, 0x90, 60, 90, 2, 'wrong', null]] });
+    assert.equal((await postPractice(user, take)).status, 200);
+    const store = path.join(dataDir, 'practice');
+    const [account] = readdirSync(store);
+    const file = path.join(store, account, `${take.id}.json`);
+    renameSync(file, `${file}.saved`);
+    assert.equal((await user.call('GET', `${PRACTICE}/export`)).status, 500);
+    assert.equal((await postPractice(user, take)).status, 500);
+    assert.equal(existsSync(file), false);
+    renameSync(`${file}.saved`, file);
+    const append = { ...take, seq: 1, events: [[200, 0x80, 60, 0, 2, null, null]] };
+    assert.equal((await postPractice(user, append)).status, 200);
+    assert.deepEqual((await getPractice(user, 'export')).takes[0].events, take.events.concat(append.events));
+  } finally { await stop(); }
+});
+
+test('a practice-only installation cannot be reinitialized after losing its accounts', async () => {
+  let server = await startServer();
+  const { dataDir } = server;
+  try {
+    const user = await setup(server.base);
+    const piece = await upload(user);
+    assert.equal((await postPractice(user, practiceTake(piece.id))).status, 200);
+    assert.equal((await user.call('DELETE', `/api/music/${piece.id}`)).status, 200);
+    await server.stop({ keep: true });
+    const users = path.join(dataDir, 'users.json');
+    renameSync(users, `${users}.saved`);
+    server = await startServer({ dataDir });
+    const signedOut = client(server.base);
+    assert.equal((await signedOut.call('GET', '/api/health')).status, 503);
+    assert.equal((await signedOut.call('POST', '/api/setup', { json: { username: 'Admin', key: ADMIN_KEY } })).status, 503);
+    assert.equal(existsSync(users), false);
+  } finally { await server.stop(); }
+});
+
+test('a take that exceeds its disk limit keeps its last accepted evidence', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const user = await setup(base);
+    const piece = await upload(user);
+    const take = practiceTake(piece.id);
+    const batchSize = 2048;
+    let accepted = 0;
+    let rejected;
+    for (let seq = 0; seq < 32; seq++) {
+      const batch = { ...take, seq, events: Array.from({ length: batchSize }, (_, index) => [
+        100000000 + seq * batchSize + index, 0x9f, 60, 127, 1234, 'advance', 100000000 + index,
+      ]) };
+      const response = await postPractice(user, batch);
+      if (response.status === 507) { rejected = batch; break; }
+      assert.equal(response.status, 200);
+      accepted += batchSize;
+    }
+    assert.ok(accepted > 0);
+    assert.ok(rejected, 'A take may not grow indefinitely');
+    const exported = (await getPractice(user, 'export')).takes[0].events;
+    assert.equal(exported.length, accepted);
+    assert.equal(exported.at(-1)[0], 100000000 + accepted - 1);
+    assert.equal((await postPractice(user, { ...rejected, events: [] })).status, 200);
+  } finally { await stop(); }
 });

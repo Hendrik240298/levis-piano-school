@@ -46,6 +46,7 @@ const markers = {
   '/* CORE */': await read('core.js'),
   '/* GLYPHS */': `\nconst GLYPHS = ${JSON.stringify(glyphs)};`,
   '/* SCORE */': await read('score.js'),
+  '/* AUDIO */': await read('audio.js'),
   '/* UI */': await read('ui.js'),
   '/* APP */': await read('app.js'),
 };
@@ -64,7 +65,7 @@ if (!license.includes('SIL OPEN FONT LICENSE')) throw new Error('Bravura license
 if (html.split('<!-- BRAVURA LICENSE -->').length !== 2) throw new Error('Missing license marker');
 html = html.replace('<!-- BRAVURA LICENSE -->', () => `<!-- Music symbol outlines from Bravura 1.392.\n${license}\n-->`);
 
-if (/\/\* (STYLES|CORE|GLYPHS|SCORE|UI|APP) \*\//.test(html) || /Prototyp/i.test(html)) {
+if (/\/\* (STYLES|CORE|GLYPHS|SCORE|AUDIO|UI|APP) \*\//.test(html) || /Prototyp/i.test(html)) {
   throw new Error('Unresolved template content in the built page');
 }
 if (/<script[^>]+\bsrc=|<link[^>]+rel=["']stylesheet["']/i.test(html)) {

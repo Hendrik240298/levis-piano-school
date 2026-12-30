@@ -25,11 +25,41 @@ test('loads format 0 running status and preserves durations', () => {
   assert.equal(parsed.ppq, 96);
   assert.deepEqual(json(parsed.notes.map(n => [n.start, n.end, n.pitch])), [[0, 96, 60], [2, 96, 64], [192, 288, 48]]);
 });
+test('keeps individual attack velocities through overlapping same-pitch notes', () => {
+  const p = lib();
+  const parsed = p.readMidi(midi([[0, 0x90, 60, 36, 12, 60, 100,
+    12, 0x80, 60, 127, 24, 0x90, 60, 0, ...end]]));
+  assert.deepEqual(json(parsed.notes.map(n => [n.start, n.end, n.velocity])), [[0, 24, 36], [12, 48, 100]]);
+  assert.deepEqual(json(p.makeScore(parsed).timed.map(n => n.velocity)), [36, 100]);
+});
 test('reads meter from format 1 conductor track and ignores percussion', () => {
   const parsed = lib().readMidi(midi([[0, 0xff, 0x58, 4, 3, 2, 24, 8, ...end], pianoTrack,
     [0, 0x99, 35, 100, 96, 0x89, 35, 0, ...end]], 1));
   assert.deepEqual(json(parsed.meters), [{tick: 0, num: 3, den: 4}]);
   assert.deepEqual(json(parsed.notes.map(n => n.pitch)), [60, 64, 48]);
+});
+test('applies channel sustain across tracks without moving note-off, notation, or Wait cues', () => {
+  const p = lib();
+  const keys = [0, 0x90, 60, 85, 0, 0x91, 61, 75, 96, 0x80, 60, 0,
+    0, 0x81, 61, 0, 48, 0x90, 60, 95, 48, 0x80, 60, 0, ...end];
+  const pedals = [48, 0xb0, 64, 64, 40, 64, 127, 0x82, 0x28, 64, 63, ...end];
+  const tempos = [96, 0xff, 0x51, 3, 0x0f, 0x42, 0x40, ...end];
+  const parsed = p.readMidi(midi([keys, pedals, tempos], 1));
+  assert.deepEqual(json(parsed.notes.map(n => [n.start, n.end, n.soundEnd ?? n.end])), [[0, 96, 384], [0, 96, 96], [144, 192, 384]]);
+  const score = p.makeScore(parsed), dry = p.makeScore(p.readMidi(midi([keys, tempos], 1)));
+  assert.deepEqual(json(score.timed.map(n => [n.start, n.end, n.soundEnd ?? n.end])), [[0, 500, 3500], [0, 500, 500], [1000, 1500, 3500]]);
+  assert.deepEqual(json(score.bars), json(dry.bars));
+  assert.deepEqual(json(p.stepsFor(score, 'both')), json(p.stepsFor(dry, 'both')));
+  assert.deepEqual(json(p.makeTimeline(score, 'both').at(600)), []);
+});
+
+test('respects same-tick pedal order and holds an open pedal until the file ends', () => {
+  const p = lib();
+  const keys = [0, 0x90, 60, 80, 0, 62, 80, 48, 0x80, 60, 0,
+    0, 0xb0, 64, 127, 0, 0x80, 62, 0, 96, ...end.slice(1)];
+  const otherTrack = [0x81, 0x40, ...end.slice(1)];
+  const { notes } = p.readMidi(midi([keys, otherTrack], 1));
+  assert.deepEqual(json(notes.map(n => [n.end, n.soundEnd ?? n.end])), [[48, 48], [48, 192]]);
 });
 test('rejects broken MIDI instead of reading beyond a track', () => {
   const p = lib();

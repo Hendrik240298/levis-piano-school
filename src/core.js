@@ -25,6 +25,8 @@ const Piano = (() => {
     if (!ppq || !count || (format === 0 && count !== 1)) bad();
     at += header - 6;
     const notes = [], meters = [], tempos = [], names = new Map();
+    const releases = Array.from({ length: 16 }, () => []);
+    let fileEnd = 0;
     const decoder = new TextDecoder();
     for (let track = 0; track < count;) {
       const tag = u32(), size = u32();
@@ -60,27 +62,52 @@ const Piano = (() => {
         } else if (status < 0xf0) {
           running = status;
           const kind = status >> 4, channel = status & 15;
-          const data = byte(), velocity = kind === 0xc || kind === 0xd ? 0 : byte();
-          if (data > 127 || velocity > 127) bad();
-          if (channel === 9 || (kind !== 8 && kind !== 9)) continue;
+          const data = byte(), value = kind === 0xc || kind === 0xd ? 0 : byte();
+          if (data > 127 || value > 127) bad();
+          if (channel === 9) continue;
+          if (kind === 0xb && data === 64) releases[channel].push({ tick, down: value >= 64 });
+          if (kind !== 8 && kind !== 9) continue;
           const key = channel * 128 + data;
-          if (kind === 9 && velocity > 0) {
+          if (kind === 9 && value > 0) {
             if (!open.has(key)) open.set(key, []);
-            open.get(key).push(tick);
+            open.get(key).push({ start: tick, velocity: value });
           } else if (open.has(key)) {
             const times = open.get(key);
-            const start = times.shift();
+            const { start, velocity } = times.shift();
             if (!times.length) open.delete(key);
-            notes.push({ start, end: Math.max(tick, start + 1), pitch: data, track });
+            const note = { start, end: Math.max(tick, start + 1), pitch: data, track, velocity };
+            notes.push(note);
+            releases[channel].push({ tick, note });
             if (notes.length > 20000) throw new Error('Diese MIDI-Datei enthält mehr als 20.000 Noten und wird nicht unterstützt.');
           }
         } else bad();
       }
+      fileEnd = Math.max(fileEnd, tick);
       at = limit;
       limit = bytes.length;
       track++;
     }
     if (!notes.length) throw new Error('In der MIDI-Datei wurden keine spielbaren Noten gefunden.');
+    // Merge pedal and key releases by channel across tracks. Stable ordering
+    // preserves the order of pedal changes and note-offs within each tick.
+    for (const events of releases) {
+      if (!events.some(event => event.down)) continue;
+      const held = [];
+      const release = tick => {
+        for (const note of held) if (tick > note.end) note.soundEnd = tick;
+        held.length = 0;
+      };
+      let down = false;
+      for (const event of events.sort((a, b) => a.tick - b.tick)) {
+        if (event.note) {
+          if (down) held.push(event.note);
+        } else {
+          down = event.down;
+          if (!down) release(event.tick);
+        }
+      }
+      release(fileEnd);
+    }
     notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
     return { ppq, notes, meters, tempos, names };
   }
@@ -150,7 +177,10 @@ const Piano = (() => {
         const same = event.notes.find(n => n.pitch === note.pitch && n.hand === hand);
         if (same) same.end = Math.max(same.end, noteEnd);
         else event.notes.push({ pitch: note.pitch, hand, end: noteEnd });
-        timed.push({ pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end, start: clock.toMs(note.start), end: clock.toMs(note.end) });
+        const time = { pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end,
+          start: clock.toMs(note.start), end: clock.toMs(note.end), velocity: note.velocity };
+        if (note.soundEnd > note.end) time.soundEnd = clock.toMs(note.soundEnd);
+        timed.push(time);
       }
       bar.events = [...byTick.values()];
       events.push(...bar.events);

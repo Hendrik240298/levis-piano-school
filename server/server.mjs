@@ -10,6 +10,7 @@ import { atomicWrite, fileInfo, JsonStore, sameFile, serialQueue } from './store
 import { changeAccounts, createAccountStore, inspectAccounts, isHash, isObject, newAccountId, own, validName } from './accounts.mjs';
 import { AUDIO_LIMIT, compactPlays, createMedia, RequestError, validatePlays } from './media.mjs';
 import { parseMultipart } from './multipart.mjs';
+import { createPractice, PRACTICE_JSON_LIMIT } from './practice.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SESSION_MS = 30 * 24 * 3600 * 1000;
@@ -17,6 +18,7 @@ const LOGIN_FAILS = 5;
 const LOGIN_LOCK_MS = 10 * 60 * 1000;
 const JSON_LIMIT = 16 * 1024;
 const MAX_UPLOADS = 3;
+const MAX_PRACTICE_REQUESTS = 8;
 const FEEDBACK_TITLE = '# Feedback — Levi\'s Piano School\n';
 
 const sha256 = value => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -94,8 +96,8 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks, size);
 }
 
-async function readJson(req) {
-  const body = await readBody(req, JSON_LIMIT);
+async function readJson(req, limit = JSON_LIMIT) {
+  const body = await readBody(req, limit);
   if (!body.length) return {};
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) throw new RequestError(415, 'JSON erwartet.');
   try {
@@ -114,6 +116,7 @@ export function createServer(options = {}) {
     quota(options.maxMediaBytes ?? process.env.MAX_MEDIA_BYTES, 512 * 1024 * 1024),
     quota(options.maxMediaFiles ?? process.env.MAX_MEDIA_FILES, 1000));
   const plays = new JsonStore(path.join(dataDir, 'plays.json'), [], validatePlays);
+  const practice = createPractice(dataDir);
   const feedbackFile = path.join(dataDir, 'feedback.md');
   const secretFile = path.join(dataDir, 'session.key');
   const publicOrigin = explicitOrigin(options.publicOrigin ?? process.env.PUBLIC_ORIGIN);
@@ -126,6 +129,7 @@ export function createServer(options = {}) {
   const feedbackQueue = serialQueue();
   let pageCache;
   let uploads = 0;
+  let practiceRequests = 0;
 
   const ready = (async () => {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
@@ -136,6 +140,7 @@ export function createServer(options = {}) {
     }
     await mkdir(musicDir, { recursive: true, mode: 0o700 });
     if ((await media.recover()).files && !initialized) throw new Error('Account state is missing for existing media.');
+    await practice.initialize(initialized);
     const signingKey = await loadSecret(secretFile, initialized, allowSetup);
     if (upgrade.migrate) await accounts.update(draft => {
       for (const name of Object.keys(draft)) delete draft[name];
@@ -170,7 +175,7 @@ export function createServer(options = {}) {
       }
       if (!(await signingKeyAvailable(boot)) || !(await fileInfo(pageFile))) return false;
       await access(pageFile, constants.R_OK);
-      await Promise.all([accounts.assertAvailable(), media.assertAvailable(), plays.assertAvailable()]);
+      await Promise.all([accounts.assertAvailable(), media.assertAvailable(), plays.assertAvailable(), practice.assertAvailable()]);
       if (await fileInfo(feedbackFile)) await access(feedbackFile, constants.R_OK | constants.W_OK);
       return true;
     } catch { return false; }
@@ -328,7 +333,7 @@ export function createServer(options = {}) {
     throw new RequestError(404, 'Unbekannte Adresse.');
   }
 
-  async function api(req, res, route) {
+  async function api(req, res, route, query) {
     const step = route[1];
     const { method } = req;
 
@@ -420,6 +425,40 @@ export function createServer(options = {}) {
       return sendJson(res, 200, {});
     }
 
+    if (step === 'practice') {
+      if (practiceRequests >= MAX_PRACTICE_REQUESTS) throw new RequestError(503, 'Zu viele gleichzeitige Übungsanfragen.');
+      practiceRequests++;
+      try {
+        if (route.length === 2 && method === 'POST') {
+          const { account, ...batch } = await readJson(req, PRACTICE_JSON_LIMIT);
+          // A previous tab can retry after another account has signed in on this origin.
+          if (account !== undefined && account !== user.username) throw noUser();
+          await practice.save(user.id, batch, media.load, authorize);
+          return sendJson(res, 200, {});
+        }
+        if (route.length === 3 && method === 'GET') {
+          if (route[2] === 'resume' || route[2] === 'stats') {
+            const value = route[2] === 'resume' ? await practice.resume(user.id, media.load) : await practice.stats(user.id, query.getAll('tz'));
+            await authorize();
+            return sendJson(res, 200, value);
+          }
+          if (route[2] === 'export') {
+            const json = await practice.exportJson(user.id);
+            await authorize();
+            return send(res, 200, json, {
+              'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store',
+              'Content-Disposition': 'attachment; filename="practice-journal.json"',
+            });
+          }
+        }
+      } finally {
+        // Keep the slot while a queued read/write is processing and while
+        // an export is buffered for a slow or disconnected client.
+        if (res.closed) practiceRequests--;
+        else res.once('close', () => { practiceRequests--; });
+      }
+    }
+
     if (step === 'recent' && route.length === 2 && method === 'GET') {
       await plays.assertAvailable();
       const catalogue = await media.load();
@@ -460,7 +499,7 @@ export function createServer(options = {}) {
       checkOrigin(req);
       const boot = await ready;
       if (!boot || !(await signingKeyAvailable(boot))) throw new RequestError(503, 'Der Server ist nicht bereit.');
-      return await api(req, res, route);
+      return await api(req, res, route, url.searchParams);
     } catch (error) {
       if (res.destroyed) return;
       const status = error instanceof RequestError ? error.status : 500;

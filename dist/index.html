@@ -56,6 +56,8 @@ dialog.sheet{margin:auto;border:1px solid var(--line);border-radius:12px;backgro
 /* Only the hosted HTTP response opts in, before scripts run or the page paints. */
 html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hosted-practice){display:none}
 .hosted-version{color:var(--muted);font:.72rem/1.3 var(--mono);white-space:nowrap}.gate-card .hosted-version{align-self:flex-end;margin-top:3px}
+.practice-resume{margin:6px 0}.practice-resume .tile-action{width:fit-content;max-width:100%;padding:8px 12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.journal-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.journal-stats>p{grid-column:1/-1}.journal-stats h3{margin:0 0 7px;font:650 .76rem var(--mono);color:var(--green)}.journal-stats li{overflow-wrap:anywhere}.journal-total{display:block;color:var(--muted);font-size:.84rem}
 </style>
 </head>
 <body>
@@ -63,7 +65,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.3.1</small>
+    <small class="hosted-version" id="hosted-version">v1.4.0</small>
   </div>
 </section>
 <main class="app">
@@ -105,6 +107,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
           </div>
         </div>
         <button id="play" class="primary play" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path id="play-icon" d="m7 4 9 6-9 6Z"/></svg><span id="play-label">Start</span></button>
+        <button id="listen" class="subtle" type="button" aria-pressed="false">Anhören</button>
         <button id="loop" class="subtle loop" aria-pressed="false" aria-controls="loop-tools" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7h8a3 3 0 0 1 3 3v1M13 4l3 3-3 3M15 13H7a3 3 0 0 1-3-3V9m3 7-3-3 3-3"/></svg>Loop</button>
         <div class="hands" aria-label="Zu übende Hand" role="group">
           <button data-hand="both" aria-pressed="true" type="button">Beide</button>
@@ -126,6 +129,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
         </div>
         <p class="drawer-status"><span id="hint" class="hint" role="status">Tippe auf Start.</span><span id="last" class="last"></span></p>
       </div>
+      <p class="banner error" id="audio-error" role="alert" hidden></p>
       <div class="drawer-aux">
         <details id="test-box">
           <summary>Ohne Keyboard testen</summary>
@@ -139,10 +143,11 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
           <select id="midi-picker"></select>
         </details>
       </div>
-      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.3.1</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
+      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.4.0</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
+  <p class="banner error" id="practice-save-error" role="status" hidden></p>
   <div class="panes" id="panes">
     <section class="pane pane-score" id="pane-score" aria-label="Notenblatt">
       <div id="score" class="score" aria-label="Klaviernoten"></div>
@@ -200,6 +205,8 @@ const Piano = (() => {
     if (!ppq || !count || (format === 0 && count !== 1)) bad();
     at += header - 6;
     const notes = [], meters = [], tempos = [], names = new Map();
+    const releases = Array.from({ length: 16 }, () => []);
+    let fileEnd = 0;
     const decoder = new TextDecoder();
     for (let track = 0; track < count;) {
       const tag = u32(), size = u32();
@@ -235,27 +242,52 @@ const Piano = (() => {
         } else if (status < 0xf0) {
           running = status;
           const kind = status >> 4, channel = status & 15;
-          const data = byte(), velocity = kind === 0xc || kind === 0xd ? 0 : byte();
-          if (data > 127 || velocity > 127) bad();
-          if (channel === 9 || (kind !== 8 && kind !== 9)) continue;
+          const data = byte(), value = kind === 0xc || kind === 0xd ? 0 : byte();
+          if (data > 127 || value > 127) bad();
+          if (channel === 9) continue;
+          if (kind === 0xb && data === 64) releases[channel].push({ tick, down: value >= 64 });
+          if (kind !== 8 && kind !== 9) continue;
           const key = channel * 128 + data;
-          if (kind === 9 && velocity > 0) {
+          if (kind === 9 && value > 0) {
             if (!open.has(key)) open.set(key, []);
-            open.get(key).push(tick);
+            open.get(key).push({ start: tick, velocity: value });
           } else if (open.has(key)) {
             const times = open.get(key);
-            const start = times.shift();
+            const { start, velocity } = times.shift();
             if (!times.length) open.delete(key);
-            notes.push({ start, end: Math.max(tick, start + 1), pitch: data, track });
+            const note = { start, end: Math.max(tick, start + 1), pitch: data, track, velocity };
+            notes.push(note);
+            releases[channel].push({ tick, note });
             if (notes.length > 20000) throw new Error('Diese MIDI-Datei enthält mehr als 20.000 Noten und wird nicht unterstützt.');
           }
         } else bad();
       }
+      fileEnd = Math.max(fileEnd, tick);
       at = limit;
       limit = bytes.length;
       track++;
     }
     if (!notes.length) throw new Error('In der MIDI-Datei wurden keine spielbaren Noten gefunden.');
+    // Merge pedal and key releases by channel across tracks. Stable ordering
+    // preserves the order of pedal changes and note-offs within each tick.
+    for (const events of releases) {
+      if (!events.some(event => event.down)) continue;
+      const held = [];
+      const release = tick => {
+        for (const note of held) if (tick > note.end) note.soundEnd = tick;
+        held.length = 0;
+      };
+      let down = false;
+      for (const event of events.sort((a, b) => a.tick - b.tick)) {
+        if (event.note) {
+          if (down) held.push(event.note);
+        } else {
+          down = event.down;
+          if (!down) release(event.tick);
+        }
+      }
+      release(fileEnd);
+    }
     notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
     return { ppq, notes, meters, tempos, names };
   }
@@ -325,7 +357,10 @@ const Piano = (() => {
         const same = event.notes.find(n => n.pitch === note.pitch && n.hand === hand);
         if (same) same.end = Math.max(same.end, noteEnd);
         else event.notes.push({ pitch: note.pitch, hand, end: noteEnd });
-        timed.push({ pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end, start: clock.toMs(note.start), end: clock.toMs(note.end) });
+        const time = { pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end,
+          start: clock.toMs(note.start), end: clock.toMs(note.end), velocity: note.velocity };
+        if (note.soundEnd > note.end) time.soundEnd = clock.toMs(note.soundEnd);
+        timed.push(time);
       }
       bar.events = [...byTick.values()];
       events.push(...bar.events);
@@ -830,6 +865,160 @@ const Engraver = (() => {
   return { systems, row, stream, backdrop, strip };
 })();
 </script>
+<script id="piano-reference-audio">
+globalThis.ReferenceAudio = (() => {
+  const lead = 0.035, lookahead = 0.1, interval = 25, maxVoices = 48;
+
+  return class ReferenceAudio {
+    #context;
+    #instrument;
+    #run;
+
+    async prepare() {
+      const AudioContext = globalThis.AudioContext ?? globalThis.webkitAudioContext;
+      if (!AudioContext) throw new Error('Web Audio wird von diesem Browser nicht unterstützt.');
+      if (!this.#context || this.#context.state === 'closed') {
+        this.stop();
+        this.#context = new AudioContext();
+        this.#instrument = null;
+      }
+      if (this.#context.state !== 'running') await this.#context.resume();
+      if (this.#context.state !== 'running') throw new Error('Web Audio konnte nicht gestartet werden.');
+    }
+
+    start({ notes, span, position = span.start, rate = 1, loop = false, hand = 'both' }) {
+      this.stop();
+      const ctx = this.#context;
+      if (ctx?.state !== 'running') throw new Error('Web Audio wurde nicht gestartet.');
+      const scale = rate * 1000;
+      const duration = (span.end - span.start) / scale;
+      if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(position)) {
+        throw new RangeError('Ungültiger Wiedergabebereich oder ungültiges Tempo.');
+      }
+      const soundEnd = n => Math.max(n.end, n.soundEnd ?? n.end);
+      const entries = notes.filter(n => (hand === 'both' || n.hand === hand) &&
+        n.start < span.end && soundEnd(n) > span.start).map(n => ({
+        start: (Math.max(n.start, span.start) - span.start) / scale,
+        origin: (n.start - span.start) / scale,
+        end: (Math.min(soundEnd(n), span.end) - span.start) / scale,
+        pitch: n.pitch, velocity: n.velocity,
+      })).sort((a, b) => a.start - b.start);
+      const bus = ctx.createGain();
+      bus.connect(this.#piano().output);
+      const anchor = ctx.currentTime + lead;
+      const run = { anchor, bus, voices: new Map(), timer: null };
+      this.#run = run;
+      const offset = (Math.min(span.end, Math.max(span.start, position)) - span.start) / scale;
+      const base = anchor - (loop && offset === duration ? 0 : offset);
+      let index = 0, cycle = 0;
+      const finish = () => {
+        clearInterval(run.timer);
+        run.timer = null;
+        if (!run.voices.size) bus.disconnect();
+      };
+      const pump = () => {
+        if (this.#run !== run) return;
+        const now = ctx.currentTime;
+        if (!entries.length) return finish();
+        // Catch up to the audio clock after a delayed callback, never replay missed loops.
+        if (loop) {
+          const current = Math.floor((now - base) / duration);
+          if (current > cycle) { cycle = current; index = 0; }
+        }
+        const floor = Math.max(now, anchor), horizon = now + lookahead;
+        // Bound each callback's work even for pathological MIDI tempo values.
+        for (let passes = 0; passes < 8; passes++) {
+          const from = base + cycle * duration, boundary = base + (cycle + 1) * duration;
+          while (index < entries.length && from + entries[index].start <= horizon) {
+            const n = entries[index++];
+            const when = Math.max(floor, from + n.start);
+            this.#voice(run, n, when, Math.min(boundary, from + n.end), boundary, when - (from + n.origin));
+          }
+          if (index < entries.length) return;
+          if (!loop) return finish();
+          cycle++; index = 0;
+          if (boundary > horizon) return;
+        }
+      };
+      run.timer = setInterval(pump, interval);
+      pump();
+    }
+
+    elapsed() {
+      return this.#run ? Math.max(0, (this.#context.currentTime - this.#run.anchor) * 1000) : 0;
+    }
+
+    stop() {
+      const run = this.#run;
+      if (!run) return;
+      this.#run = null;
+      clearInterval(run.timer);
+      run.timer = null;
+      const now = this.#context.currentTime;
+      const fade = now + 0.008;
+      let ringing = false;
+      for (const [voice, { when, end }] of run.voices) {
+        if (end <= now) continue;
+        const active = this.#context.state === 'running' && when < now;
+        ringing ||= active;
+        voice.stop(active ? Math.min(fade, end) : now);
+      }
+      if (ringing) {
+        run.bus.gain.setValueAtTime(1, now);
+        run.bus.gain.linearRampToValueAtTime(0, fade);
+      } else run.bus.disconnect();
+    }
+
+    #piano() {
+      if (!this.#instrument) {
+        const ctx = this.#context;
+        const wave = (...partials) => ctx.createPeriodicWave(new Float32Array(partials.length), Float32Array.from(partials));
+        const output = ctx.createWaveShaper();
+        // A soft output ceiling leaves headroom for chords without limiter latency.
+        output.curve = Float32Array.from({ length: 1025 }, (_, i) => 0.97 * Math.tanh((i / 512 - 1) * 1.65));
+        output.connect(ctx.destination);
+        this.#instrument = { output,
+          soft: wave(0, 1, .34, .15, .06, .03, .015), bright: wave(0, 1, .57, .32, .16, .08, .045) };
+      }
+      return this.#instrument;
+    }
+
+    #voice(run, note, when, end, boundary, age) {
+      if (end - when < 0.000001 || run.voices.size >= maxVoices) return;
+      const ctx = this.#context, piano = this.#instrument;
+      const oscillator = ctx.createOscillator(), envelope = ctx.createGain();
+      const velocity = Math.max(1, Math.min(127, note.velocity ?? 80));
+      oscillator.setPeriodicWave(velocity >= 85 ? piano.bright : piano.soft);
+      oscillator.frequency.setValueAtTime(440 * 2 ** ((note.pitch - 69) / 12), when);
+      oscillator.connect(envelope);
+      envelope.connect(run.bus);
+
+      const stop = Math.min(end + 0.075, boundary);
+      const damp = stop === end ? end - Math.min(0.006, (end - when) / 4) : end;
+      const attack = Math.min(when + 0.007, when + (damp - when) / 2);
+      const level = 0.14 * (velocity / 127) ** 1.65;
+      const tail = 1.7 * 2 ** ((60 - note.pitch) / 90);
+      const ageLevel = age => Math.max(0.00001, level * (0.65 * Math.exp(-age / 0.18) + 0.35 * Math.exp(-age / tail)));
+      const gain = envelope.gain;
+      gain.setValueAtTime(0, when);
+      gain.linearRampToValueAtTime(ageLevel(age), attack);
+      if (attack + 0.18 < damp) gain.exponentialRampToValueAtTime(ageLevel(age + 0.18), attack + 0.18);
+      gain.exponentialRampToValueAtTime(ageLevel(age + damp - attack), damp);
+      gain.linearRampToValueAtTime(0, stop);
+
+      run.voices.set(oscillator, { when, end: stop });
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        envelope.disconnect();
+        run.voices.delete(oscillator);
+        if (run.timer === null && !run.voices.size) run.bus.disconnect();
+      };
+      oscillator.start(when);
+      oscillator.stop(stop);
+    }
+  };
+})();
+</script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -870,6 +1059,7 @@ const Engraver = (() => {
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
   let tempoRate = 1;
+  let audio, listening = false, audioOffset = 0, listenRequest = 0;
   const EARLY_WINDOW_MS = 70;
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
   let waitTime = 0, waitRound = 0;
@@ -882,6 +1072,17 @@ const Engraver = (() => {
   const currentBar = () => mode === 'wait' && target() ? target().bar : Piano.barAt(score, score.clock.toTick(atMs));
   const rowFirst = () => rows[page][0].bar.index;
   const rowLast = () => rows[page].at(-1).bar.index;
+
+  function snapshot() {
+    const next = mode === 'wait' && !picking && !panning ? target() : null;
+    const position = next ? score.clock.toMs(next.raw) : atMs;
+    return { bar: (next?.bar ?? cursorBar()) + 1, positionMs: Math.floor(position),
+      loop: loop ? [loop.first + 1, loop.last + 1] : null, hand, mode, pace, rate: tempoRate };
+  }
+
+  function checkpoint() {
+    if (hosted && practiceActive()) document.dispatchEvent(new CustomEvent('piano:checkpoint', { detail: snapshot() }));
+  }
 
   function drawKeyboard() {
     let low = 36, high = 96;
@@ -1077,6 +1278,7 @@ const Engraver = (() => {
     panning = false;
     if (mode === 'wait' && !picking) reseedWait(cursorBar(), true);
     paint();
+    if (!picking) checkpoint();
   }
 
   function reveal(x) {
@@ -1168,8 +1370,11 @@ const Engraver = (() => {
     $('play').disabled = !!picking;
     $('play-mini').hidden = mode !== 'tempo';
     $('play-mini').disabled = !!picking;
-    $('tempo-tools').hidden = mode !== 'tempo';
-    $('pace-tools').hidden = mode !== 'wait';
+    $('tempo-tools').hidden = mode === 'wait';
+    $('pace-tools').hidden = mode === 'tempo';
+    $('listen').disabled = !!picking;
+    $('listen').setAttribute('aria-pressed', String(listening));
+    text($('listen'), listening ? 'Anhören stoppen' : 'Anhören');
 
     const label = running ? 'Pause' : 'Start';
     text($('play-label'), label);
@@ -1202,6 +1407,9 @@ const Engraver = (() => {
   }
 
   function stop(parkWait = true) {
+    listenRequest++;
+    if (listening) audio.stop();
+    listening = false;
     running = false;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
@@ -1223,10 +1431,12 @@ const Engraver = (() => {
     feedback = 'waiting';
     showBar(!exact && (alignWait || view === 'scroll') && mode === 'wait' && target() ? target().bar : bar);
     paint();
+    checkpoint();
   }
 
   function sampleTempo(now) {
-    const pos = Piano.tempoFrame(now - origin, span, !!loop, tempoRate);
+    const elapsed = listening ? audioOffset + audio.elapsed() : now - origin;
+    const pos = Piano.tempoFrame(elapsed, span, !!loop, tempoRate);
     atMs = pos.ms;
     finished = pos.ended;
     showBar(Piano.barAt(score, score.clock.toTick(atMs)));
@@ -1241,17 +1451,51 @@ const Engraver = (() => {
   function toggleTransport() {
     if (running) { stop(); paint(); return; }
     if (mode !== 'tempo' || picking) return;
+    ++listenRequest;
+    startTempo(false);
+  }
+
+  function startAudio() {
+    audioOffset = (atMs - span.start) / tempoRate;
+    audio.start({ notes: score.timed, span, position: atMs, rate: tempoRate, loop: !!loop, hand });
+  }
+
+  function startTempo(withAudio) {
     cancelPan();
     if (atMs < span.start || atMs >= span.end - 0.00001) atMs = span.start;
     finished = false; feedback = 'waiting';
     const now = performance.now();
     origin = Piano.tempoOrigin(now, atMs, span, tempoRate);
+    if (withAudio) startAudio();
+    listening = withAudio;
     running = true;
     paintTransport();
     frame(now);
   }
   $('play').addEventListener('click', toggleTransport);
   $('play-mini').addEventListener('click', toggleTransport);
+  $('listen').addEventListener('click', async () => {
+    if (!score || picking) return;
+    if (listening) { stop(); paint(); return; }
+    let request = ++listenRequest;
+    $('audio-error').hidden = true;
+    try {
+      audio ??= new ReferenceAudio();
+      await audio.prepare();
+      if (request !== listenRequest) return;
+      stop(false);
+      request = listenRequest;
+      mode = 'tempo';
+      for (const button of document.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+      startTempo(true);
+    } catch (error) {
+      if (request !== listenRequest) return;
+      audio?.stop();
+      $('audio-error').hidden = false;
+      text($('audio-error'), `Anhören nicht möglich: ${error.message}`);
+      if (drawn) paint();
+    }
+  });
 
   for (const button of document.querySelectorAll('[data-rate]')) button.addEventListener('click', () => {
     const next = Number(button.dataset.rate);
@@ -1263,8 +1507,10 @@ const Engraver = (() => {
       else origin = Piano.tempoOrigin(now, atMs, span, next);
     }
     tempoRate = next;
+    if (listening) startAudio();
     for (const b of document.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed', String(b === button));
     paint();
+    if (!listening) checkpoint();
   });
 
   function paintRange() {
@@ -1321,7 +1567,7 @@ const Engraver = (() => {
     else setRange(Math.min(bar, loop.first), bar);
   });
 
-  function openScore(name, parsed) {
+  function openScore(name, parsed, resume) {
     const next = Piano.makeScore(parsed);
     stop();
     score = next;
@@ -1329,23 +1575,37 @@ const Engraver = (() => {
     fileName = name;
     hand = 'both'; loop = picking = drawn = null;
     atMs = 0; finished = false; feedback = 'waiting'; last = '';
+    if (resume) {
+      hand = resume.hand;
+      mode = resume.mode;
+      pace = resume.pace;
+      tempoRate = resume.rate;
+      if (resume.loop && resume.loop[1] <= score.bars.length) loop = { first: resume.loop[0] - 1, last: resume.loop[1] - 1 };
+      const bar = score.bars[Math.min(resume.bar, score.bars.length) - 1];
+      atMs = Math.max(score.clock.toMs(bar.rawStart), Math.min(score.clock.toMs(bar.rawEnd), resume.positionMs));
+    }
     timeline = Piano.makeTimeline(score, hand);
-    for (const button of document.querySelectorAll('[data-hand]')) button.setAttribute('aria-pressed', String(button.dataset.hand === hand));
+    for (const [choice, value] of Object.entries({ hand, mode, pace, rate: tempoRate })) {
+      for (const button of document.querySelectorAll(`[data-${choice}]`)) button.setAttribute('aria-pressed', String(String(value) === button.dataset[choice]));
+    }
     $('piece-title').textContent = name || 'Fünf Finger';
     const { num, den } = score.bars[0];
     $('piece-meta').textContent = `${score.bars.length} ${score.bars.length === 1 ? 'Takt' : 'Takte'} · ${num}/${den}${name ? ' · vereinfachte Notation' : ' · zum Ausprobieren'}`;
     $('demo').hidden = !name || hosted;
     $('test-box').hidden = !!name;
     $('file-error').hidden = true;
+    $('audio-error').hidden = true;
     $('bar-slider').max = score.bars.length;
     $('bar-slider').disabled = score.bars.length === 1;
     $('bar-number').max = score.bars.length;
     $('bar-number').value = 1;
     text($('bar-total'), `/ ${score.bars.length}`);
     drawKeyboard();
-    reseedWait(0);
     syncRange();
-    layout(mode === 'wait' && target() ? target().bar : 0);
+    reseedWait(cursorBar(), !!resume);
+    // Keep restore idle until the user actually plays. The next attack is the saved position.
+    cancelTravel();
+    layout(mode === 'wait' && target() ? target().bar : cursorBar());
     paint();
   }
 
@@ -1417,16 +1677,25 @@ const Engraver = (() => {
     if (!events.length) return;
     const kind = data[0] & 0xf0, channel = data[0] & 15;
     let result = null;
+    const matched = hosted && fromMidi ? new Map() : null;
     if (mode === 'wait' && canMatch()) {
       const remaining = updateTravel(now);
       for (const event of events) if (target()) {
+        const bar = target().bar + 1;
+        const position = Math.round(atMs);
         result = practice.message(event.data, event.source, pace === 'free' || remaining === 0);
+        matched?.set(event, { bar, result, position });
         if (result === 'early') {
           // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.
           buffered = buffered || remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
           feedback = buffered ? 'waiting' : 'early';
         } else waitAnswer(result, now);
       }
+    }
+    if (matched) {
+      const observed = { bar: cursorBar() + 1, result: null, position: mode === 'tempo' && running ? Math.round(atMs) : null };
+      const logged = events.map(event => ({ data: event.data, ...(matched.get(event) || observed) }));
+      document.dispatchEvent(new CustomEvent('piano:midi-practice', { detail: { now, logged, state: snapshot() } }));
     }
     const expected = mode === 'wait' && canMatch() ? target().pitches : [];
     const diag = Piano.midiDiagnostic(data, channel, expected, hand === 'both' ? ['left', 'right'] : [hand]);
@@ -1592,6 +1861,7 @@ const Engraver = (() => {
     hand = button.dataset.hand;
     for (const b of document.querySelectorAll('[data-hand]')) b.setAttribute('aria-pressed', String(b === button));
     timeline = Piano.makeTimeline(score, hand);
+    if (listening) startAudio();
     reseedWait(bar);
     feedback = 'waiting';
     if (mode === 'wait') {
@@ -1599,6 +1869,7 @@ const Engraver = (() => {
       if (!picking && target()) { viewBar = target().bar; page = rowByBar[viewBar]; }
     }
     draw(); paint();
+    if (!listening) checkpoint();
   });
   for (const button of document.querySelectorAll('[data-mode]')) button.addEventListener('click', () => {
     if (mode === button.dataset.mode) return;
@@ -1621,6 +1892,7 @@ const Engraver = (() => {
     feedback = 'waiting';
     for (const b of document.querySelectorAll('[data-pace]')) b.setAttribute('aria-pressed', String(b === button));
     paint();
+    checkpoint();
   });
   $('choose').addEventListener('click', () => $('file').click());
   if (hosted) {
@@ -1628,7 +1900,7 @@ const Engraver = (() => {
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
         width = elScore.clientWidth; // Reflow when the catalogue reveals practice, even at the previous width.
-        openScore(detail.name, Piano.readMidi(detail.bytes));
+        openScore(detail.name, Piano.readMidi(detail.bytes), detail.resume);
         detail.result = { ok: true };
       } catch (error) { detail.result = { ok: false, error: error.message }; }
     });
@@ -1921,8 +2193,8 @@ const Engraver = (() => {
     return box.firstChild;
   };
 
-  async function api(path, { method = 'GET', json, form, signal } = {}) {
-    const options = { method, signal, headers: { accept: 'application/json' } };
+  async function api(path, { method = 'GET', json, form, signal, keepalive = false } = {}) {
+    const options = { method, signal, keepalive, headers: { accept: 'application/json' } };
     if (json !== undefined) {
       options.headers['content-type'] = 'application/json';
       options.body = JSON.stringify(json);
@@ -2033,6 +2305,7 @@ const Engraver = (() => {
   let catalogRequest = 0;
   let recentRequest = 0;
   let selection = 0;
+  let resumeGrid, journalStatus, resumeRequest = 0;
 
   function buildCatalog() {
     const uploadInput = el('input', { type: 'file', multiple: true, hidden: true,
@@ -2044,6 +2317,7 @@ const Engraver = (() => {
     } });
     const actions = el('div', { class: 'screen-actions' },
       upload,
+      el('button', { class: 'subtle', type: 'button', text: 'Übestatistik', onclick: showJournal }),
       el('button', { class: 'subtle', type: 'button', text: 'Feedback', onclick: showFeedback }),
       session.role === 'admin' ? el('button', { class: 'subtle', type: 'button', text: 'Verwaltung', onclick: showAdmin }) : null,
       logout);
@@ -2067,6 +2341,8 @@ const Engraver = (() => {
     });
     recentGrid = el('div', { class: 'tile-grid' });
     tileGrid = el('div', { class: 'tile-grid' });
+    resumeGrid = el('div', { class: 'practice-resume', hidden: true });
+    journalStatus = el('p', { class: 'sheet-error', role: 'status', hidden: true });
     recentEmpty = el('p', { class: 'tiles-empty', text: 'Noch nichts gespielt — tippe im Katalog auf ein Stück.' });
     tilesEmpty = el('p', { class: 'tiles-empty', text: 'Noch keine Dateien — lade die erste hoch, sie ist dann für alle da.' });
     catalogHeading = el('h2', { tabindex: '-1', text: 'Katalog' });
@@ -2076,10 +2352,10 @@ const Engraver = (() => {
           el('span', { class: 'hosted-version', text: gateVersion.textContent })),
         el('span', { class: 'account', text: `Angemeldet als ${session.username}${session.role === 'admin' ? ' · Admin' : ''}` })),
       el('div', { class: 'screen-head' }, catalogHeading, actions),
-      uploadInput, status,
+      uploadInput, status, journalStatus, resumeGrid,
       el('h3', { text: 'Zuletzt gespielt' }), recentGrid, recentEmpty,
       el('h3', { text: 'Katalog' }), tileGrid, tilesEmpty,
-      el('p', { class: 'privacy', text: 'Dateien im Katalog werden auf dem Server gespeichert und sind für alle angemeldeten Nutzer sichtbar.' }));
+      el('p', { class: 'privacy', text: 'Katalogdateien sind für alle angemeldeten Nutzer sichtbar. MIDI-Übungsdaten bleiben auf diesem Server und sind in der App nur für dein Konto sichtbar.' }));
     document.body.append(catalogScreen);
   }
 
@@ -2141,7 +2417,7 @@ const Engraver = (() => {
       item.canDelete && !at ? el('button', { class: 'subtle danger tile-delete', type: 'button', text: 'Löschen',
         onclick: async () => {
           if (!confirm(`„${item.name}“ für alle löschen?`)) return;
-          try { await api(`music/${item.id}`, { method: 'DELETE' }); refreshCatalog(); refreshRecent(); }
+          try { await api(`music/${item.id}`, { method: 'DELETE' }); refreshCatalog(); refreshRecent(); refreshResume(); }
           catch (cause) { status.textContent = cause.message; }
         } }) : null);
     function toggleAudio() {
@@ -2168,7 +2444,7 @@ const Engraver = (() => {
     return node;
   }
 
-  async function practice(item, grid) {
+  async function practice(item, grid, resume) {
     const request = ++selection;
     status.textContent = `„${item.name}“ wird geladen …`;
     try {
@@ -2177,10 +2453,11 @@ const Engraver = (() => {
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (request !== selection) return;
       // Dispatch is synchronous. The practice UI must acknowledge a rendered score.
-      const detail = { name: item.name, bytes, result: null };
+      const detail = { name: item.name, bytes, resume, result: null };
       document.dispatchEvent(new CustomEvent('piano:open-score', { detail }));
       if (!detail.result?.ok) throw new Error(`Datei nicht geöffnet: ${detail.result?.error || 'Übepult nicht erreichbar.'}`);
       returnTile = { grid, id: item.id };
+      openTake(item.id);
       pauseAudio();
       showPractice();
       $('piece-title').focus();
@@ -2193,6 +2470,7 @@ const Engraver = (() => {
   }
 
   function backToCatalog() {
+    closeTake().then(refreshResume);
     document.dispatchEvent(new Event('piano:close-score'));
     showCatalog();
     const action = returnTile && findTileAction(returnTile.grid, returnTile.id);
@@ -2200,6 +2478,160 @@ const Engraver = (() => {
     returnTile = null;
     refreshCatalog();
     refreshRecent();
+  }
+
+  async function refreshResume() {
+    const request = ++resumeRequest;
+    try {
+      const { items } = await api('practice/resume');
+      if (request !== resumeRequest) return;
+      const latest = items[0];
+      const focused = resumeGrid.contains(document.activeElement);
+      if (!latest) resumeGrid.replaceChildren();
+      else {
+        const { pieceId: id, title: name, state } = latest;
+        const passage = state.loop && state.loop[0] !== state.loop[1] ? `Takte ${state.loop.join('–')}` : `Takt ${state.loop?.[0] ?? state.bar}`;
+        const action = el('button', { class: 'primary tile-action', type: 'button',
+          text: `Weiterüben · ${name} · ${passage}`, onclick: () => practice({ id, name }, resumeGrid, state) });
+        resumeGrid.replaceChildren(el('div', { 'data-id': id }, action));
+        if (focused && !catalogScreen.hidden) action.focus();
+      }
+      resumeGrid.hidden = !latest;
+      if (focused && !latest && !catalogScreen.hidden) catalogHeading.focus();
+    } catch { /* No checkpoint is required to use the catalogue. */ }
+  }
+
+  // ---- private MIDI journal ----------------------------------------------
+
+  const pendingTakes = new Set();
+  const FLUSH_MS = 5000;
+  const BATCH_SIZE = 120;
+  let activeTake;
+
+  function openTake(pieceId) {
+    // getRandomValues is also available on the direct LAN HTTP origin.
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+    const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    activeTake = { id, pieceId, startedAt: Date.now(), origin: performance.now(), seq: 0, events: [], pedal: new Map() };
+  }
+
+  function journalWarning() {
+    const failure = [...pendingTakes].find(take => take.error)?.error;
+    for (const display of [journalStatus, $('practice-save-error')]) if (display) {
+      display.hidden = !failure;
+      display.textContent = failure ? `Übungsdaten noch nicht gespeichert. ${failure} Die App versucht es erneut, solange diese Seite offen ist.` : '';
+    }
+  }
+
+  function stageTake(take, state) {
+    take.state = state;
+    take.dirty = true;
+    pendingTakes.add(take);
+    if (take.events.length >= BATCH_SIZE && !take.error) void flushTake(take);
+    else if (!take.timer && !take.saving) take.timer = setTimeout(() => flushTake(take), FLUSH_MS);
+  }
+
+  async function flushTake(take) {
+    if (!take || !pendingTakes.has(take)) return;
+    if (take.saving) return take.saving;
+    clearTimeout(take.timer);
+    take.timer = 0;
+    const recovering = !!take.error;
+    take.saving = (async () => {
+      try {
+        while (take.packet || take.dirty || take.events.length) {
+          if (!take.packet) {
+            const { id, pieceId, startedAt, seq, state } = take;
+            take.packet = { id, pieceId, startedAt, seq, state, account: session.username, events: take.events.splice(0, BATCH_SIZE) };
+            take.dirty = false;
+          }
+          await api('practice', { method: 'POST', json: take.packet, keepalive: true, signal: AbortSignal.timeout(8000) });
+          take.seq++;
+          take.packet = null;
+        }
+        pendingTakes.delete(take);
+        take.error = '';
+        if (recovering && !catalogScreen.hidden) refreshResume();
+      } catch (error) {
+        take.error = error.message || 'Speichern fehlgeschlagen.';
+        take.timer = setTimeout(() => flushTake(take), FLUSH_MS);
+      } finally { journalWarning(); }
+    })().finally(() => { take.saving = null; });
+    return take.saving;
+  }
+
+  function closeTake() {
+    const take = activeTake;
+    activeTake = null;
+    return flushTake(take);
+  }
+
+  document.addEventListener('piano:checkpoint', ({ detail }) => {
+    if (activeTake) stageTake(activeTake, detail);
+  });
+  document.addEventListener('piano:midi-practice', ({ detail: { now, logged, state } }) => {
+    const take = activeTake;
+    if (!take) return;
+    let captured = false;
+    for (const { data: [status, a, b], bar, result, position } of logged) {
+      const kind = status & 0xf0;
+      if (kind === 0xb0 && a === 64) {
+        if (take.pedal.get(status) === b) continue;
+        take.pedal.set(status, b);
+      } else if (kind !== 0x80 && kind !== 0x90 && !(kind === 0xb0 && [120, 123].includes(a))) continue;
+      const attack = kind === 0x90 && b > 0;
+      take.events.push([Math.max(0, Math.round(now - take.origin)), status, a, b, bar, attack ? result : null, position]);
+      captured = true;
+    }
+    if (captured) stageTake(take, state);
+  });
+
+  function flushJournal() { return Promise.all([...pendingTakes].map(flushTake)); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void flushJournal(); });
+  window.addEventListener('pagehide', flushJournal);
+
+  const quantity = new Intl.NumberFormat('de-DE');
+  function totals({ notes, activeMs }) {
+    const seconds = Math.floor(activeMs / 1000);
+    const time = seconds < 1 && activeMs > 0 ? '< 1 s' : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+    return `${time} · ${quantity.format(notes)} ${notes === 1 ? 'Anschlag' : 'Anschläge'}`;
+  }
+
+  function showJournal() {
+    const contents = el('div', { class: 'journal-stats', 'aria-live': 'polite' });
+    const download = el('a', { class: 'linklike', href: 'api/practice/export', download: 'uebungsdaten.json', text: 'Übungsdaten exportieren (JSON)' });
+    const dialog = sheet('Übestatistik', [contents, download,
+      el('p', { class: 'sheet-intro', text: 'Der Export enthält deine MIDI-Ereignisse. Nichts wird automatisch an einen KI-Dienst gesendet.' })]);
+    dialog.classList.add('wide');
+    function section(title, rows) {
+      return el('section', {}, el('h3', { text: title }),
+        rows.length ? el('ul', { class: 'catalogue' }, rows) : el('p', { class: 'sheet-intro', text: 'Noch keine Anschläge aufgezeichnet.' }));
+    }
+    async function load() {
+      contents.replaceChildren(el('p', { class: 'sheet-status', text: 'Statistik wird geladen …' }));
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      try {
+        await flushJournal();
+        const { days, pieces, idleGapMs } = await api(`practice/stats?tz=${encodeURIComponent(zone)}`);
+        const entry = (title, row, cue) => el('li', {}, el('strong', { text: title }),
+          el('span', { class: 'journal-total', text: totals(row) }), cue ? el('p', { class: 'sheet-intro', text: cue }) : null);
+        contents.replaceChildren(
+          section('Pro Tag', days.map(row => entry(row.day.split('-').reverse().join('.'), row))),
+          section('Pro Stück', pieces.map(row => {
+            const hotspot = row.wrongBars?.filter(marker => marker.count >= 2).sort((a, b) => b.count - a.count)[0];
+            return entry(row.title, row, hotspot ? `Takt ${hotspot.bar}: ${hotspot.count} Hinweise im Wartemodus. Spiele die Stelle einmal langsam ohne Warten.` : null);
+          })),
+          el('p', { class: 'sheet-intro', text: `Übezeit ist aus Anschlägen geschätzt. Abstände über ${idleGapMs / 1000} Sekunden zählen nicht dazu.` }),
+          [...pendingTakes].some(take => take.error) ? el('p', { class: 'sheet-error', text: 'Nicht gespeicherte Übungsdaten fehlen in dieser Statistik und im Export.' }) : null);
+      } catch (error) {
+        contents.replaceChildren(el('p', { class: 'sheet-error', text: error.message }),
+          el('button', { class: 'subtle', type: 'button', text: 'Erneut versuchen', onclick: load }));
+      }
+    }
+    load();
   }
 
   // ---- practice chrome (hosted) -------------------------------------------
@@ -2320,6 +2752,7 @@ const Engraver = (() => {
     enterPracticeChrome();
     showCatalog();
     catalogHeading.focus();
+    refreshResume();
     refreshCatalog();
     refreshRecent();
   }

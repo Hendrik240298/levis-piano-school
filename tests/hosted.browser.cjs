@@ -245,7 +245,7 @@ test('keyboard focus moves from the catalogue to practice and back to the origin
   await page.goto(origin);
   await focused(page, '.screen-head h2');
   await tileButton(page, 'Gültig').waitFor();
-  for (const name of ['Hochladen', 'Feedback', 'Abmelden', 'Gültig üben']) {
+  for (const name of ['Hochladen', 'Übestatistik', 'Feedback', 'Abmelden', 'Gültig üben']) {
     await page.keyboard.press('Tab');
     assert.equal(await page.getByRole('button', { name, exact: true }).evaluate(button => button === document.activeElement), true, name);
   }
@@ -370,6 +370,7 @@ test('real loopback server saves only the successfully opened score to recents',
   });
   const base = `http://127.0.0.1:${local.address().port}/`;
   const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
+  await fakeKeyboard(page);
   const servedHtml = await (await fetch(base)).text();
   assert.match(servedHtml, /<html\b[^>]*\bdata-hosted="1"/);
   await page.goto(base);
@@ -392,4 +393,116 @@ test('real loopback server saves only the successfully opened score to recents',
   const recent = await page.request.get(`${base}api/recent`);
   assert.equal(recent.ok(), true);
   assert.deepEqual((await recent.json()).map(item => item.name), ['Gültig']);
+
+  // Two visits to one piece collapse into one piece row and one day row.
+  for (const [visit, pitches] of [[0, [65, 67]], [1, [65]]]) {
+    if (visit === 0) {
+      await tileButton(page, 'Gültig').first().click();
+      await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+      await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+    } else await page.getByRole('button', { name: /Weiterüben.*Gültig/ }).click();
+    await currentTitle(page, 'Gültig').waitFor();
+    await page.evaluate(values => {
+      for (const pitch of values) {
+        window.testMidi([0x90, pitch, 83], true);
+        window.testMidi([0x80, pitch, 0], true);
+      }
+    }, pitches);
+    const saved = page.waitForResponse(response => response.url() === `${base}api/practice` && response.request().method() === 'POST');
+    await back(page).click();
+    assert.equal((await saved).status(), 200);
+  }
+  await page.getByRole('button', { name: 'Übestatistik', exact: true }).click();
+  const stats = page.getByRole('dialog', { name: 'Übestatistik' });
+  await stats.getByRole('heading', { name: 'Pro Stück' }).waitFor();
+  assert.equal(await stats.getByText(/3 Anschläge/).count(), 2);
+  const pendingDownload = page.waitForEvent('download');
+  await stats.getByRole('link', { name: 'Übungsdaten exportieren (JSON)' }).click();
+  const download = await pendingDownload;
+  assert.equal(download.suggestedFilename(), 'practice-journal.json');
+  const journal = JSON.parse(await readFile(await download.path(), 'utf8'));
+  assert.equal(journal.takes.length, 2);
+  assert.deepEqual(journal.takes.flatMap(take => take.events).filter(event => event[1] === 0x90).map(event => event[2]).sort(), [65, 65, 67]);
+});
+
+async function fakeKeyboard(page) {
+  await page.addInitScript(() => {
+    const make = id => ({ id, name: id, state: 'connected', onmidimessage: null });
+    const input = make('Testpiano'), mirror = make('Spiegel');
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ inputs: new Map([[input.id, input], [mirror.id, mirror]]) }) });
+    window.testMidi = (data, both = false) => {
+      input.onmidimessage({ data: new Uint8Array(data) });
+      if (both) mirror.onmidimessage({ data: new Uint8Array(data) });
+    };
+  });
+}
+
+test('hosted takes capture real MIDI once and resume the chosen passage and settings', async t => {
+  const page = await pageFor(t);
+  await fakeKeyboard(page);
+  const id = 'fixture-midi';
+  const written = [];
+  await catalogue(page, [piece(id, 'Eigenes Stück')]);
+  await page.route(`**/api/music/${id}/file`, route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: written.length ? [{ pieceId: id, title: 'Eigenes Stück', state: written.at(-1).state }] : [] }));
+  await page.route('**/api/practice', route => {
+    written.push(route.request().postDataJSON());
+    return json(route, { ok: true });
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Eigenes Stück').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.getByRole('button', { name: 'Tempo', exact: true }).click();
+  await page.getByRole('button', { name: '50 %', exact: true }).click();
+  await page.getByRole('button', { name: 'Rechts', exact: true }).click();
+  await page.getByRole('button', { name: 'Loop', exact: true }).click();
+  await page.locator('#loop-to').fill('2');
+  await page.locator('#loop-from').fill('2');
+  await page.locator('#loop-from').press('Tab');
+  await page.evaluate(() => {
+    window.testMidi([0x92, 65, 81], true);
+    window.testMidi([0x82, 65, 0], true);
+    window.testMidi([0xb2, 64, 127], true);
+  });
+  await back(page).click();
+  await page.getByRole('button', { name: /Weiterüben.*Eigenes Stück/ }).waitFor();
+  assert.deepEqual(written.flatMap(batch => batch.events).map(event => event.slice(1, 4)), [[0x92, 65, 81], [0x82, 65, 0], [0xb2, 64, 127]]);
+  assert.deepEqual(written.at(-1).state.loop, [2, 2]);
+  assert.equal(written.at(-1).state.hand, 'right');
+  assert.equal(written.at(-1).state.rate, 0.5);
+  await page.reload();
+  await page.getByRole('button', { name: /Weiterüben.*Eigenes Stück/ }).click();
+  await currentTitle(page, 'Eigenes Stück').waitFor();
+  assert.equal(await page.locator('#bar-number').inputValue(), '2');
+  assert.equal(await page.locator('#loop-from').inputValue(), '2');
+  assert.equal(await page.getByRole('button', { name: 'Rechts', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('button', { name: '50 %', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isVisible(), true);
+});
+
+test('practice journal presents days and pieces, not sessions, with an explicit export', async t => {
+  const page = await pageFor(t, { timezoneId: 'Europe/Berlin' });
+  let tz;
+  await catalogue(page, []);
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice/stats?*', route => {
+    tz = new URL(route.request().url()).searchParams.get('tz');
+    return json(route, { idleGapMs: 30000, days: [{ day: '2026-12-29', notes: 12, activeMs: 61000 }],
+      pieces: [{ pieceId: 'a', title: 'Eigenes Stück', notes: 12, activeMs: 61000, wrongBars: [{ bar: 2, count: 3 }] }] });
+  });
+  await page.route('**/api/practice/export', route => route.fulfill({ json: { version: 1, takes: [{ id: 'a' }] },
+    headers: { 'content-disposition': 'attachment; filename="uebungsdaten.json"' } }));
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'Übestatistik', exact: true }).click();
+  const journal = page.getByRole('dialog', { name: 'Übestatistik' });
+  await journal.getByRole('heading', { name: 'Pro Tag' }).waitFor();
+  await journal.getByRole('heading', { name: 'Pro Stück' }).waitFor();
+  await journal.getByText('29.12.2026', { exact: true }).waitFor();
+  assert.equal(tz, 'Europe/Berlin');
+  await journal.getByText('Eigenes Stück', { exact: false }).waitFor();
+  await journal.getByText(/Takt 2.*3/).waitFor();
+  const download = page.waitForEvent('download');
+  await journal.getByRole('link', { name: 'Übungsdaten exportieren (JSON)' }).click();
+  assert.equal((await download).suggestedFilename(), 'uebungsdaten.json');
 });

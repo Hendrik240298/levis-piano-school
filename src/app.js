@@ -23,8 +23,8 @@
     return box.firstChild;
   };
 
-  async function api(path, { method = 'GET', json, form, signal } = {}) {
-    const options = { method, signal, headers: { accept: 'application/json' } };
+  async function api(path, { method = 'GET', json, form, signal, keepalive = false } = {}) {
+    const options = { method, signal, keepalive, headers: { accept: 'application/json' } };
     if (json !== undefined) {
       options.headers['content-type'] = 'application/json';
       options.body = JSON.stringify(json);
@@ -135,6 +135,7 @@
   let catalogRequest = 0;
   let recentRequest = 0;
   let selection = 0;
+  let resumeGrid, journalStatus, resumeRequest = 0;
 
   function buildCatalog() {
     const uploadInput = el('input', { type: 'file', multiple: true, hidden: true,
@@ -146,6 +147,7 @@
     } });
     const actions = el('div', { class: 'screen-actions' },
       upload,
+      el('button', { class: 'subtle', type: 'button', text: 'Übestatistik', onclick: showJournal }),
       el('button', { class: 'subtle', type: 'button', text: 'Feedback', onclick: showFeedback }),
       session.role === 'admin' ? el('button', { class: 'subtle', type: 'button', text: 'Verwaltung', onclick: showAdmin }) : null,
       logout);
@@ -169,6 +171,8 @@
     });
     recentGrid = el('div', { class: 'tile-grid' });
     tileGrid = el('div', { class: 'tile-grid' });
+    resumeGrid = el('div', { class: 'practice-resume', hidden: true });
+    journalStatus = el('p', { class: 'sheet-error', role: 'status', hidden: true });
     recentEmpty = el('p', { class: 'tiles-empty', text: 'Noch nichts gespielt — tippe im Katalog auf ein Stück.' });
     tilesEmpty = el('p', { class: 'tiles-empty', text: 'Noch keine Dateien — lade die erste hoch, sie ist dann für alle da.' });
     catalogHeading = el('h2', { tabindex: '-1', text: 'Katalog' });
@@ -178,10 +182,10 @@
           el('span', { class: 'hosted-version', text: gateVersion.textContent })),
         el('span', { class: 'account', text: `Angemeldet als ${session.username}${session.role === 'admin' ? ' · Admin' : ''}` })),
       el('div', { class: 'screen-head' }, catalogHeading, actions),
-      uploadInput, status,
+      uploadInput, status, journalStatus, resumeGrid,
       el('h3', { text: 'Zuletzt gespielt' }), recentGrid, recentEmpty,
       el('h3', { text: 'Katalog' }), tileGrid, tilesEmpty,
-      el('p', { class: 'privacy', text: 'Dateien im Katalog werden auf dem Server gespeichert und sind für alle angemeldeten Nutzer sichtbar.' }));
+      el('p', { class: 'privacy', text: 'Katalogdateien sind für alle angemeldeten Nutzer sichtbar. MIDI-Übungsdaten bleiben auf diesem Server und sind in der App nur für dein Konto sichtbar.' }));
     document.body.append(catalogScreen);
   }
 
@@ -243,7 +247,7 @@
       item.canDelete && !at ? el('button', { class: 'subtle danger tile-delete', type: 'button', text: 'Löschen',
         onclick: async () => {
           if (!confirm(`„${item.name}“ für alle löschen?`)) return;
-          try { await api(`music/${item.id}`, { method: 'DELETE' }); refreshCatalog(); refreshRecent(); }
+          try { await api(`music/${item.id}`, { method: 'DELETE' }); refreshCatalog(); refreshRecent(); refreshResume(); }
           catch (cause) { status.textContent = cause.message; }
         } }) : null);
     function toggleAudio() {
@@ -270,7 +274,7 @@
     return node;
   }
 
-  async function practice(item, grid) {
+  async function practice(item, grid, resume) {
     const request = ++selection;
     status.textContent = `„${item.name}“ wird geladen …`;
     try {
@@ -279,10 +283,11 @@
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (request !== selection) return;
       // Dispatch is synchronous. The practice UI must acknowledge a rendered score.
-      const detail = { name: item.name, bytes, result: null };
+      const detail = { name: item.name, bytes, resume, result: null };
       document.dispatchEvent(new CustomEvent('piano:open-score', { detail }));
       if (!detail.result?.ok) throw new Error(`Datei nicht geöffnet: ${detail.result?.error || 'Übepult nicht erreichbar.'}`);
       returnTile = { grid, id: item.id };
+      openTake(item.id);
       pauseAudio();
       showPractice();
       $('piece-title').focus();
@@ -295,6 +300,7 @@
   }
 
   function backToCatalog() {
+    closeTake().then(refreshResume);
     document.dispatchEvent(new Event('piano:close-score'));
     showCatalog();
     const action = returnTile && findTileAction(returnTile.grid, returnTile.id);
@@ -302,6 +308,160 @@
     returnTile = null;
     refreshCatalog();
     refreshRecent();
+  }
+
+  async function refreshResume() {
+    const request = ++resumeRequest;
+    try {
+      const { items } = await api('practice/resume');
+      if (request !== resumeRequest) return;
+      const latest = items[0];
+      const focused = resumeGrid.contains(document.activeElement);
+      if (!latest) resumeGrid.replaceChildren();
+      else {
+        const { pieceId: id, title: name, state } = latest;
+        const passage = state.loop && state.loop[0] !== state.loop[1] ? `Takte ${state.loop.join('–')}` : `Takt ${state.loop?.[0] ?? state.bar}`;
+        const action = el('button', { class: 'primary tile-action', type: 'button',
+          text: `Weiterüben · ${name} · ${passage}`, onclick: () => practice({ id, name }, resumeGrid, state) });
+        resumeGrid.replaceChildren(el('div', { 'data-id': id }, action));
+        if (focused && !catalogScreen.hidden) action.focus();
+      }
+      resumeGrid.hidden = !latest;
+      if (focused && !latest && !catalogScreen.hidden) catalogHeading.focus();
+    } catch { /* No checkpoint is required to use the catalogue. */ }
+  }
+
+  // ---- private MIDI journal ----------------------------------------------
+
+  const pendingTakes = new Set();
+  const FLUSH_MS = 5000;
+  const BATCH_SIZE = 120;
+  let activeTake;
+
+  function openTake(pieceId) {
+    // getRandomValues is also available on the direct LAN HTTP origin.
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+    const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    activeTake = { id, pieceId, startedAt: Date.now(), origin: performance.now(), seq: 0, events: [], pedal: new Map() };
+  }
+
+  function journalWarning() {
+    const failure = [...pendingTakes].find(take => take.error)?.error;
+    for (const display of [journalStatus, $('practice-save-error')]) if (display) {
+      display.hidden = !failure;
+      display.textContent = failure ? `Übungsdaten noch nicht gespeichert. ${failure} Die App versucht es erneut, solange diese Seite offen ist.` : '';
+    }
+  }
+
+  function stageTake(take, state) {
+    take.state = state;
+    take.dirty = true;
+    pendingTakes.add(take);
+    if (take.events.length >= BATCH_SIZE && !take.error) void flushTake(take);
+    else if (!take.timer && !take.saving) take.timer = setTimeout(() => flushTake(take), FLUSH_MS);
+  }
+
+  async function flushTake(take) {
+    if (!take || !pendingTakes.has(take)) return;
+    if (take.saving) return take.saving;
+    clearTimeout(take.timer);
+    take.timer = 0;
+    const recovering = !!take.error;
+    take.saving = (async () => {
+      try {
+        while (take.packet || take.dirty || take.events.length) {
+          if (!take.packet) {
+            const { id, pieceId, startedAt, seq, state } = take;
+            take.packet = { id, pieceId, startedAt, seq, state, account: session.username, events: take.events.splice(0, BATCH_SIZE) };
+            take.dirty = false;
+          }
+          await api('practice', { method: 'POST', json: take.packet, keepalive: true, signal: AbortSignal.timeout(8000) });
+          take.seq++;
+          take.packet = null;
+        }
+        pendingTakes.delete(take);
+        take.error = '';
+        if (recovering && !catalogScreen.hidden) refreshResume();
+      } catch (error) {
+        take.error = error.message || 'Speichern fehlgeschlagen.';
+        take.timer = setTimeout(() => flushTake(take), FLUSH_MS);
+      } finally { journalWarning(); }
+    })().finally(() => { take.saving = null; });
+    return take.saving;
+  }
+
+  function closeTake() {
+    const take = activeTake;
+    activeTake = null;
+    return flushTake(take);
+  }
+
+  document.addEventListener('piano:checkpoint', ({ detail }) => {
+    if (activeTake) stageTake(activeTake, detail);
+  });
+  document.addEventListener('piano:midi-practice', ({ detail: { now, logged, state } }) => {
+    const take = activeTake;
+    if (!take) return;
+    let captured = false;
+    for (const { data: [status, a, b], bar, result, position } of logged) {
+      const kind = status & 0xf0;
+      if (kind === 0xb0 && a === 64) {
+        if (take.pedal.get(status) === b) continue;
+        take.pedal.set(status, b);
+      } else if (kind !== 0x80 && kind !== 0x90 && !(kind === 0xb0 && [120, 123].includes(a))) continue;
+      const attack = kind === 0x90 && b > 0;
+      take.events.push([Math.max(0, Math.round(now - take.origin)), status, a, b, bar, attack ? result : null, position]);
+      captured = true;
+    }
+    if (captured) stageTake(take, state);
+  });
+
+  function flushJournal() { return Promise.all([...pendingTakes].map(flushTake)); }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) void flushJournal(); });
+  window.addEventListener('pagehide', flushJournal);
+
+  const quantity = new Intl.NumberFormat('de-DE');
+  function totals({ notes, activeMs }) {
+    const seconds = Math.floor(activeMs / 1000);
+    const time = seconds < 1 && activeMs > 0 ? '< 1 s' : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+    return `${time} · ${quantity.format(notes)} ${notes === 1 ? 'Anschlag' : 'Anschläge'}`;
+  }
+
+  function showJournal() {
+    const contents = el('div', { class: 'journal-stats', 'aria-live': 'polite' });
+    const download = el('a', { class: 'linklike', href: 'api/practice/export', download: 'uebungsdaten.json', text: 'Übungsdaten exportieren (JSON)' });
+    const dialog = sheet('Übestatistik', [contents, download,
+      el('p', { class: 'sheet-intro', text: 'Der Export enthält deine MIDI-Ereignisse. Nichts wird automatisch an einen KI-Dienst gesendet.' })]);
+    dialog.classList.add('wide');
+    function section(title, rows) {
+      return el('section', {}, el('h3', { text: title }),
+        rows.length ? el('ul', { class: 'catalogue' }, rows) : el('p', { class: 'sheet-intro', text: 'Noch keine Anschläge aufgezeichnet.' }));
+    }
+    async function load() {
+      contents.replaceChildren(el('p', { class: 'sheet-status', text: 'Statistik wird geladen …' }));
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      try {
+        await flushJournal();
+        const { days, pieces, idleGapMs } = await api(`practice/stats?tz=${encodeURIComponent(zone)}`);
+        const entry = (title, row, cue) => el('li', {}, el('strong', { text: title }),
+          el('span', { class: 'journal-total', text: totals(row) }), cue ? el('p', { class: 'sheet-intro', text: cue }) : null);
+        contents.replaceChildren(
+          section('Pro Tag', days.map(row => entry(row.day.split('-').reverse().join('.'), row))),
+          section('Pro Stück', pieces.map(row => {
+            const hotspot = row.wrongBars?.filter(marker => marker.count >= 2).sort((a, b) => b.count - a.count)[0];
+            return entry(row.title, row, hotspot ? `Takt ${hotspot.bar}: ${hotspot.count} Hinweise im Wartemodus. Spiele die Stelle einmal langsam ohne Warten.` : null);
+          })),
+          el('p', { class: 'sheet-intro', text: `Übezeit ist aus Anschlägen geschätzt. Abstände über ${idleGapMs / 1000} Sekunden zählen nicht dazu.` }),
+          [...pendingTakes].some(take => take.error) ? el('p', { class: 'sheet-error', text: 'Nicht gespeicherte Übungsdaten fehlen in dieser Statistik und im Export.' }) : null);
+      } catch (error) {
+        contents.replaceChildren(el('p', { class: 'sheet-error', text: error.message }),
+          el('button', { class: 'subtle', type: 'button', text: 'Erneut versuchen', onclick: load }));
+      }
+    }
+    load();
   }
 
   // ---- practice chrome (hosted) -------------------------------------------
@@ -422,6 +582,7 @@
     enterPracticeChrome();
     showCatalog();
     catalogHeading.focus();
+    refreshResume();
     refreshCatalog();
     refreshRecent();
   }

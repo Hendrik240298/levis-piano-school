@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 – 2026-12-30
+
+- **Anhören** erzeugt synchronen Klavierklang aus dem MIDI, auch bei Tempoänderungen, für einzelne Hände und im Loop. Stummes Mitspielen bleibt möglich.
+- **Weiterüben** stellt im Server-Modus die letzte Übungsstelle mit Schleife, Hand, Modus und Tempo wieder her.
+- Das private MIDI-Protokoll liefert **Übezeit und Anschläge pro Tag und pro Stück**. Einzelne Durchläufe und ihre Ereignisse stehen im optionalen JSON-Export; es wird nichts automatisch an einen KI-Dienst gesendet.
+- Neue Übungsdaten liegen getrennt unter `data/practice/`; bestehende Konten, Katalogdateien und „Zuletzt gespielt“ bleiben erhalten. Siehe [Roadmap](docs/roadmap.md) und [Betrieb und Update](docs/deployment.md).
+
 ## 1.2.3 – 2026-12-29
 
 - `PUBLIC_ORIGIN` wird neben der direkten Server-Adresse als zusätzlicher Ursprung akzeptiert. Anmeldung und Sitzung funktionieren damit hinter einem HTTPS-Reverse-Proxy und im Heimnetz parallel; ohne die Angabe lehnte der Server schreibende Anfragen über den Proxy mit „Diese Anfrage stammt nicht von dieser Seite.“ ab.

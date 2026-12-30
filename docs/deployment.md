@@ -1,6 +1,6 @@
 # Betrieb und Update
 
-Der Docker-Modus ergänzt das Übepult um Anmeldung, Katalog und Feedback. Für einen privaten Testkreis: Zugriff über das Heimnetz oder ein privates VPN. **Den HTTP-App-Port nicht am Router weiterleiten.** Für normales Browser-Web-MIDI und den Schutz von Anmeldeschlüssel und Sitzung braucht der Browser eine vertrauenswürdige HTTPS-Adresse; ein VPN allein ändert den Browser-Ursprung nicht.
+Der Docker-Modus ergänzt das Übepult um Anmeldung, Katalog und private Übungsdaten. Für einen privaten Testkreis: Zugriff über das Heimnetz oder ein privates VPN. **Den HTTP-App-Port nicht am Router weiterleiten.** Für normales Browser-Web-MIDI und den Schutz von Anmeldeschlüssel und Sitzung braucht der Browser eine vertrauenswürdige HTTPS-Adresse; ein VPN allein ändert den Browser-Ursprung nicht.
 
 ## Neuinstallation auf demselben Rechner
 
@@ -24,11 +24,15 @@ Der Container läuft ohne Root als UID/GID `1000:1000`. Das Host-Datenverzeichni
 ## Bestehenden Stack aktualisieren
 
 1. Prüfen, dass `build` auf den freigegebenen App-Checkout zeigt und `/data` weiterhin exakt dasselbe bestehende Datenverzeichnis verwendet. Router- und Proxy-Konfiguration sind nicht Teil dieses App-Updates.
-2. Für eine konsistente Sicherung den App-Dienst stoppen und das **gesamte** Datenverzeichnis in eine geschützte Sicherung kopieren. Es enthält Konten, Sitzungsschlüssel, MIDI-/Audio-Dateien, Spielverlauf und Feedback. Nichts davon ins Git übernehmen. Für einen Rollback das alte Image und die Sicherung behalten; bei Datenformatänderungen nicht alte und neue App auf demselben Verzeichnis mischen.
+2. Für eine konsistente Sicherung den App-Dienst stoppen und das **gesamte** Datenverzeichnis in eine geschützte Sicherung kopieren. Es enthält Konten, Sitzungsschlüssel, MIDI-/Audio-Dateien, Spielverlauf, private MIDI-Übungsdaten unter `practice/` und Feedback. Nichts davon ins Git übernehmen. Für einen Rollback das alte Image und die Sicherung behalten; bei Datenformatänderungen nicht alte und neue App auf demselben Verzeichnis mischen.
 3. In der Stack-Datei Image-Version und Build-Quelle abgleichen, `ALLOW_SETUP` weglassen oder auf `false` setzen und alte Healthcheck-Überschreibungen auf `/api/health` umstellen bzw. entfernen. Die bestehende Datenbindung unverändert übernehmen. Bei einem bestehenden lokalen HTTP-Stack das bisherige Host-IP/Port-Paar beibehalten, `COOKIE_SECURE=false` setzen und kein HTTPS im Container einrichten. Eine abweichende Proxy-Konfiguration ist eine separate Änderung.
 4. Im Verzeichnis des bestehenden Stacks: `docker compose config --quiet`, dann `docker compose up -d --build` und `docker compose ps`. Kein `down -v`. Durch den Proxy bzw. auf der privaten Adresse `/api/health` abrufen und danach Anmeldung, vorhandenes Stück, „Zuletzt gespielt“ und Feedback prüfen. Bei einem Fehler Daten nicht zurücksetzen; zuerst Logs und Mount prüfen.
 
 Beim Upgrade von v1.2.0 übernimmt v1.2.1 die Einladungen in `users.json` und ersetzt diese Datei atomar. `invites.json` und `session.key` bleiben erhalten. Für einen Rollback auf v1.2.0 die gesicherte Kopie des **gesamten** Datenbestands zusammen mit dem alten Image verwenden; nicht nur das Image wechseln. Ein Datenverzeichnis darf nur von **einer** laufenden Instanz beschrieben werden. Der Katalog hat standardmäßig eine Obergrenze von 512 MiB und 1.000 Dateien (`MAX_MEDIA_BYTES`, `MAX_MEDIA_FILES`); vorhandene Dateien werden beim Upgrade nicht wegen der Obergrenze gelöscht.
+
+## Übungsdaten
+
+Das private Übungsprotokoll hat feste Schutzgrenzen (1 MiB pro Durchlauf, 16 MiB oder 2.048 Durchläufe pro Konto, 32 MiB Speicherreserve für den Host). Bei einer Grenze schlägt das Speichern sichtbar fehl; alte Übungsdaten werden nicht automatisch gelöscht. Der JSON-Export speichert eine auswertbare Kopie. Nur Betreiber mit Zugriff auf das Datenvolume können die Protokolldateien außerhalb der App lesen; Volume und Sicherung entsprechend schützen.
 
 ## HTTPS und iPad
 

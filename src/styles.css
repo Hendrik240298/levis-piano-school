@@ -43,3 +43,5 @@ dialog.sheet{margin:auto;border:1px solid var(--line);border-radius:12px;backgro
 /* Only the hosted HTTP response opts in, before scripts run or the page paints. */
 html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hosted-practice){display:none}
 .hosted-version{color:var(--muted);font:.72rem/1.3 var(--mono);white-space:nowrap}.gate-card .hosted-version{align-self:flex-end;margin-top:3px}
+.practice-resume{margin:6px 0}.practice-resume .tile-action{width:fit-content;max-width:100%;padding:8px 12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.journal-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.journal-stats>p{grid-column:1/-1}.journal-stats h3{margin:0 0 7px;font:650 .76rem var(--mono);color:var(--green)}.journal-stats li{overflow-wrap:anywhere}.journal-total{display:block;color:var(--muted);font-size:.84rem}

@@ -55,6 +55,38 @@ const metrics = page => page.evaluate(() => {
   };
 });
 
+test('Anhören renders audible score playback locally and stops on pause', async t => {
+  const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+  t.after(() => page.close());
+  await page.addInitScript(() => {
+    const connect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (target, ...args) {
+      if (target instanceof AudioDestinationNode) {
+        if (!window.referenceMeter) {
+          window.referenceMeter = target.context.createAnalyser();
+          connect.call(window.referenceMeter, target);
+        }
+        return connect.call(this, window.referenceMeter, ...args);
+      }
+      return connect.call(this, target, ...args);
+    };
+    window.referencePeak = () => {
+      if (!window.referenceMeter) return 0;
+      const samples = new Float32Array(window.referenceMeter.fftSize);
+      window.referenceMeter.getFloatTimeDomainData(samples);
+      return Math.max(...samples.map(Math.abs));
+    };
+  });
+  const externalRequests = [];
+  page.on('request', request => { if (/^https?:/.test(request.url())) externalRequests.push(request.url()); });
+  await page.goto(pathToFileURL(path.resolve(__dirname, '../dist/index.html')).href);
+  await page.getByRole('button', { name: 'Anhören', exact: true }).click({ timeout: 2000 });
+  await page.waitForFunction(() => window.referencePeak() > 0.005);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.waitForFunction(() => window.referencePeak() < 0.0001);
+  assert.deepEqual(externalRequests, []);
+});
+
 const pinch = (page, ratio) => page.evaluate(spread => {
   const el = document.getElementById('score');
   const fire = (type, id, x, y) => el.dispatchEvent(new PointerEvent(type, {

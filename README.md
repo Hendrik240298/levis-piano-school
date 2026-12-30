@@ -1,6 +1,6 @@
 # Levi's Piano School
 
-Ein schlankes Klavier-Übepult für den Browser: MIDI-Datei öffnen, Noten mitlesen und am Digitalpiano im eigenen Tempo üben. Als eigenständige Datei läuft alles lokal auf dem Gerät – ohne Konto, Server oder Upload. Optional gibt es einen Server-Modus mit Konten, geteiltem Katalog und Feedback (siehe unten).
+Ein schlankes Klavier-Übepult für den Browser: eigene MIDI-Datei öffnen, anhören und am Digitalpiano im eigenen Tempo üben. Als eigenständige Datei läuft alles lokal auf dem Gerät – ohne Konto, Server oder Upload. Der optionale Server-Modus bietet einen geteilten Katalog und ein persönliches Übungsprotokoll. Zur geplanten Weiterentwicklung siehe die [Roadmap](docs/roadmap.md).
 
 ### [⬇ HTML herunterladen](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html)
 
@@ -15,7 +15,7 @@ Die Datei ist eine einzelne, eigenständige HTML-Seite. Nach dem Download einfac
 - **Klaviatur und Notenblatt:** 61-Tasten-Ansicht, Notenzeile mit Violin- und Bassschlüssel, Einzelhand- oder Beidhand-Ansicht.
 - **Warten:** Der Zeiger zeigt die nächste Spielstelle. **Im Takt** läuft er im MIDI-Tempo zur Note und wartet dort; **Frei** akzeptiert auch frühere Anschläge.
 - **Legato und Akkorde:** Eine noch gehaltene vorige Taste blockiert die nächste Note nicht. Gemeinsame Töne eines Akkordwechsels dürfen liegen bleiben; wiederholte Noten brauchen einen neuen Anschlag.
-- **Tempo:** Wiedergabe mit 25 %, 50 %, 75 % oder 100 % des MIDI-Tempos, auch im Loop.
+- **Tempo und Anhören:** Bei **Start** laufen die Noten stumm mit; **Anhören** erzeugt synchron einen Klavierklang aus derselben MIDI-Datei, auch langsamer, pro Hand und im Loop. Es braucht keinen Audio-Upload und keinen Netzzugriff für die Klangerzeugung.
 - **Loop:** Taktbereich per Zahlenfeld oder direkt im Notenblatt wählen.
 - **Mitlaufende Zeile:** Der Zeiger bleibt mittig, die Noten laufen von rechts nach links. Wischen scrollt frei mit Schwung; der Taktregler und das Taktfeld springen direkt zu einem Takt. Die Ansicht **Zeilen** zeigt weiterhin klassische Zeilen mit Umbruch.
 - **MIDI-Eingang:** Verbindet Web-MIDI-fähige Keyboards. Mehrere Eingänge werden entdoppelt; im Bedienfeld lässt sich unter **MIDI-Eingang** gezielt ein einzelner Eingang wählen. Die Statuszeile zeigt empfangene Note, Kanal und Annahmestatus.
@@ -42,7 +42,7 @@ Auf dem iPad unterstützt Safari kein Web MIDI. Dort eine Web-MIDI-fähige Brows
 
 Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` oder `wartet auf …`. Kommt dort trotz Tastendruck keine neue Note an, ist die MIDI-Verbindung oder der gewählte Eingang zu prüfen.
 
-## Server-Modus: Konten, Katalog, Feedback
+## Server-Modus: Konten, Katalog und Übungsprotokoll
 
 `server/server.mjs` liefert die Seite aus und ergänzt sie um Funktionen für den Betrieb im Netz. Die eigenständige Datei bleibt unverändert; die neuen Knöpfe erscheinen nur, wenn die Seite vom Server kommt.
 
@@ -50,8 +50,11 @@ Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` o
 - **Anmeldung als Barriere:** Die Anmeldung ist eine eigene Vollbildseite; dahinter ist nichts von der Übeseite sichtbar. Nach der Anmeldung öffnet sich die **Katalogseite** (Startseite) mit zwei Kachel-Abschnitten: **Zuletzt gespielt** (persönlich, die letzten 10 geübten Stücke) und **Katalog** (alle Dateien).
 - **Katalog:** Angemeldete Nutzer laden über **Hochladen** MIDI-Dateien (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen die Dateien als Kacheln: Tipp auf eine MIDI-Kachel öffnet das Übepult, Tipp auf eine Audio-Kachel spielt sie direkt in der Kachel ab. Löschen dürfen Admins und die hochladende Person.
 - **Übepult (Server-Modus):** Öffnet sich aus dem Katalog und zeigt nur die Übeseite — ohne **MIDI öffnen** und ohne Katalog-Knöpfe; **← Katalog** führt zurück zur Startseite. Das Öffnen eines Stücks wird als „zuletzt gespielt" vermerkt.
+- **Weiterüben:** Der letzte bearbeitete Abschnitt lässt sich aus dem Katalog mit Position, Loop, Hand und Tempo weiterüben. Ein normales Öffnen der Stück-Kachel startet dagegen am Anfang. Die Wiedergabe startet nicht von selbst.
+- **Übestatistik:** Mit einem verbundenen MIDI-Keyboard protokolliert die App beim geöffneten Stück Anschläge, Loslassen und Sustain. Die Ansicht zeigt Anschläge und geschätzte Übezeit **pro Tag und pro Stück**. Übezeit ist die Summe der Abstände zwischen Anschlägen bis zu 30 Sekunden, keine offene Browserzeit; nur Referenz hören zählt nicht. Tage folgen der lokalen Zeitzone des Browsers.
+- **Übungsdaten exportieren:** JSON mit den eigenen MIDI-Ereignissen und ihren Zeit- und Taktbezügen, bei Bedarf zur eigenen Auswertung oder freiwilligen Weitergabe. Es findet kein automatischer KI-Aufruf statt. Wartemodus-Hinweise sind Beobachtungen, keine Genauigkeitswertung. Nicht bestätigte Schreibvorgänge probiert die Seite erneut; beim Schließen während einer Störung können die letzten ungespeicherten Ereignisse verloren gehen.
 - **Feedback:** Der Knopf **Feedback** auf der Katalogseite speichert jeden Eintrag mit Datum und Benutzername in `data/feedback.md`. Admins können die Datei unter **Verwaltung → Feedback ansehen** öffnen.
-- **Daten:** Alles liegt im Volume `data/`: `users.json` (Konten und Einladungen), `music.json`, `music/`, `plays.json`, `feedback.md` und `session.key`. Bei einem Upgrade kann die alte `invites.json` als nicht mehr verwendete Datei erhalten bleiben. `data/` gehört nicht ins Git.
+- **Daten:** Alles liegt im Volume `data/`: `users.json` (Konten und Einladungen), `music.json`, `music/`, `plays.json`, `practice/`, `feedback.md` und `session.key`. Bei einem Upgrade kann die alte `invites.json` als nicht mehr verwendete Datei erhalten bleiben. `data/` gehört nicht ins Git.
 
 ### Mit Docker starten
 
@@ -64,7 +67,8 @@ Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Dat
 | **Warten / Tempo** | Warten stoppt an jeder Spielstelle; Tempo spielt die gewählte Passage automatisch ab. |
 | **Im Takt / Frei** | Bestimmt, ob eine Spielstelle erst am Zeiger oder schon vorher zählt. Standard: **Frei**. |
 | **Beide / Links / Rechts** | Filtert die sichtbaren Noten und die erwarteten Anschläge nach Hand. |
-| **Start / Pause** | Startet oder pausiert die Tempo-Wiedergabe. Eingeklappt liegt der Knopf als Symbol in der Scroller-Zeile unten. |
+| **Start / Pause** | Startet stumm oder pausiert die Wiedergabe. Eingeklappt liegt der Knopf als Symbol in der Scroller-Zeile unten. |
+| **Anhören** | Spielt die MIDI-Referenz mit Ton ab; erneutes Antippen stoppt sie. |
 | **25 %–100 %** | Wählt die Geschwindigkeit relativ zum MIDI-Tempo; die Vorwahl sitzt direkt neben dem Tempo-Modus. |
 | **Loop** | Wiederholt einen Taktbereich; nach dem Wischen im Notenblatt pausiert die Wiedergabe. |
 | **Mitlaufend / Zeilen** | Wechselt im Bedienfeld zwischen durchlaufender Notenzeile und Seitenumbruch; das Blättern der Zeilenansicht liegt in der Scroller-Zeile. |
@@ -77,7 +81,7 @@ Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Dat
 
 ## Grenzen
 
-- Die App gibt **keinen Ton** aus; gespielt wird am Klavier.
+- **Anhören** verwendet einen synthetischen Klavierklang, keine Aufnahme eines akustischen Klaviers. Der Synthesizer erzeugt das, was in der MIDI-Datei steht; fehlenden Fingersatz oder Ausdruck ergänzt er nicht.
 - Unterstützt werden Standard-MIDI-Dateien vom Typ 0 und 1 mit PPQ-Taktauflösung, bis 2 MB, 20.000 Noten, 1.500 Takte und 120.000 Notenabschnitte.
 - Die Notenschrift ist für die Übungsansicht vereinfacht. Vorzeichen werden als Kreuz oder Auflösungszeichen gezeigt, nicht als Schlüssel-Tonart; enharmonische Schreibweisen werden aus den MIDI-Tönen nicht abgeleitet. Takte mit übergebundenen Noten werden mit Haltebogen dargestellt.
 - Die Handaufteilung wird aus Spurnamen wie `Right`/`Left` abgeleitet und sonst anhand der Tonhöhe um C4 geschätzt. MIDI-Dateien selbst enthalten keine Handangabe.
@@ -105,8 +109,9 @@ Die Quelle liegt in `src/`:
 | `src/styles.css` | Styling und responsive Ansichten |
 | `src/core.js` | MIDI-Parser, Notendauern, Tempo, Warte-/Tempo-Logik, Legato, MIDI-Diagnose |
 | `src/score.js` | Notensystem, Takt- und Zeilenlayout, Klaviatur |
+| `src/audio.js` | Lokale MIDI-Referenzwiedergabe mit Web Audio |
 | `src/ui.js` | Browser-Steuerung, Touch/Scrollen, Web MIDI, Import, Diagnose |
-| `src/app.js` | Anmeldung, Katalog, Spielverlauf und Feedback im Server-Modus |
+| `src/app.js` | Anmeldung, Katalog, Übungsprotokoll und Feedback im Server-Modus |
 | `src/assets/` | Bravura-Schriftquelle und Lizenz für die reproduzierbare Glyphen-Erzeugung |
 | `scripts/build.mjs` | baut CSS, JS und Glyphen zu `dist/index.html` zusammen |
 | `tests/` | Node-Tests für Kernlogik und Build-Ausgabe |

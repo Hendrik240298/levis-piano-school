@@ -37,6 +37,7 @@
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
   let tempoRate = 1;
+  let audio, listening = false, audioOffset = 0, listenRequest = 0;
   const EARLY_WINDOW_MS = 70;
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
   let waitTime = 0, waitRound = 0;
@@ -49,6 +50,17 @@
   const currentBar = () => mode === 'wait' && target() ? target().bar : Piano.barAt(score, score.clock.toTick(atMs));
   const rowFirst = () => rows[page][0].bar.index;
   const rowLast = () => rows[page].at(-1).bar.index;
+
+  function snapshot() {
+    const next = mode === 'wait' && !picking && !panning ? target() : null;
+    const position = next ? score.clock.toMs(next.raw) : atMs;
+    return { bar: (next?.bar ?? cursorBar()) + 1, positionMs: Math.floor(position),
+      loop: loop ? [loop.first + 1, loop.last + 1] : null, hand, mode, pace, rate: tempoRate };
+  }
+
+  function checkpoint() {
+    if (hosted && practiceActive()) document.dispatchEvent(new CustomEvent('piano:checkpoint', { detail: snapshot() }));
+  }
 
   function drawKeyboard() {
     let low = 36, high = 96;
@@ -244,6 +256,7 @@
     panning = false;
     if (mode === 'wait' && !picking) reseedWait(cursorBar(), true);
     paint();
+    if (!picking) checkpoint();
   }
 
   function reveal(x) {
@@ -335,8 +348,11 @@
     $('play').disabled = !!picking;
     $('play-mini').hidden = mode !== 'tempo';
     $('play-mini').disabled = !!picking;
-    $('tempo-tools').hidden = mode !== 'tempo';
-    $('pace-tools').hidden = mode !== 'wait';
+    $('tempo-tools').hidden = mode === 'wait';
+    $('pace-tools').hidden = mode === 'tempo';
+    $('listen').disabled = !!picking;
+    $('listen').setAttribute('aria-pressed', String(listening));
+    text($('listen'), listening ? 'Anhören stoppen' : 'Anhören');
 
     const label = running ? 'Pause' : 'Start';
     text($('play-label'), label);
@@ -369,6 +385,9 @@
   }
 
   function stop(parkWait = true) {
+    listenRequest++;
+    if (listening) audio.stop();
+    listening = false;
     running = false;
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
@@ -390,10 +409,12 @@
     feedback = 'waiting';
     showBar(!exact && (alignWait || view === 'scroll') && mode === 'wait' && target() ? target().bar : bar);
     paint();
+    checkpoint();
   }
 
   function sampleTempo(now) {
-    const pos = Piano.tempoFrame(now - origin, span, !!loop, tempoRate);
+    const elapsed = listening ? audioOffset + audio.elapsed() : now - origin;
+    const pos = Piano.tempoFrame(elapsed, span, !!loop, tempoRate);
     atMs = pos.ms;
     finished = pos.ended;
     showBar(Piano.barAt(score, score.clock.toTick(atMs)));
@@ -408,17 +429,51 @@
   function toggleTransport() {
     if (running) { stop(); paint(); return; }
     if (mode !== 'tempo' || picking) return;
+    ++listenRequest;
+    startTempo(false);
+  }
+
+  function startAudio() {
+    audioOffset = (atMs - span.start) / tempoRate;
+    audio.start({ notes: score.timed, span, position: atMs, rate: tempoRate, loop: !!loop, hand });
+  }
+
+  function startTempo(withAudio) {
     cancelPan();
     if (atMs < span.start || atMs >= span.end - 0.00001) atMs = span.start;
     finished = false; feedback = 'waiting';
     const now = performance.now();
     origin = Piano.tempoOrigin(now, atMs, span, tempoRate);
+    if (withAudio) startAudio();
+    listening = withAudio;
     running = true;
     paintTransport();
     frame(now);
   }
   $('play').addEventListener('click', toggleTransport);
   $('play-mini').addEventListener('click', toggleTransport);
+  $('listen').addEventListener('click', async () => {
+    if (!score || picking) return;
+    if (listening) { stop(); paint(); return; }
+    let request = ++listenRequest;
+    $('audio-error').hidden = true;
+    try {
+      audio ??= new ReferenceAudio();
+      await audio.prepare();
+      if (request !== listenRequest) return;
+      stop(false);
+      request = listenRequest;
+      mode = 'tempo';
+      for (const button of document.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+      startTempo(true);
+    } catch (error) {
+      if (request !== listenRequest) return;
+      audio?.stop();
+      $('audio-error').hidden = false;
+      text($('audio-error'), `Anhören nicht möglich: ${error.message}`);
+      if (drawn) paint();
+    }
+  });
 
   for (const button of document.querySelectorAll('[data-rate]')) button.addEventListener('click', () => {
     const next = Number(button.dataset.rate);
@@ -430,8 +485,10 @@
       else origin = Piano.tempoOrigin(now, atMs, span, next);
     }
     tempoRate = next;
+    if (listening) startAudio();
     for (const b of document.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed', String(b === button));
     paint();
+    if (!listening) checkpoint();
   });
 
   function paintRange() {
@@ -488,7 +545,7 @@
     else setRange(Math.min(bar, loop.first), bar);
   });
 
-  function openScore(name, parsed) {
+  function openScore(name, parsed, resume) {
     const next = Piano.makeScore(parsed);
     stop();
     score = next;
@@ -496,23 +553,37 @@
     fileName = name;
     hand = 'both'; loop = picking = drawn = null;
     atMs = 0; finished = false; feedback = 'waiting'; last = '';
+    if (resume) {
+      hand = resume.hand;
+      mode = resume.mode;
+      pace = resume.pace;
+      tempoRate = resume.rate;
+      if (resume.loop && resume.loop[1] <= score.bars.length) loop = { first: resume.loop[0] - 1, last: resume.loop[1] - 1 };
+      const bar = score.bars[Math.min(resume.bar, score.bars.length) - 1];
+      atMs = Math.max(score.clock.toMs(bar.rawStart), Math.min(score.clock.toMs(bar.rawEnd), resume.positionMs));
+    }
     timeline = Piano.makeTimeline(score, hand);
-    for (const button of document.querySelectorAll('[data-hand]')) button.setAttribute('aria-pressed', String(button.dataset.hand === hand));
+    for (const [choice, value] of Object.entries({ hand, mode, pace, rate: tempoRate })) {
+      for (const button of document.querySelectorAll(`[data-${choice}]`)) button.setAttribute('aria-pressed', String(String(value) === button.dataset[choice]));
+    }
     $('piece-title').textContent = name || 'Fünf Finger';
     const { num, den } = score.bars[0];
     $('piece-meta').textContent = `${score.bars.length} ${score.bars.length === 1 ? 'Takt' : 'Takte'} · ${num}/${den}${name ? ' · vereinfachte Notation' : ' · zum Ausprobieren'}`;
     $('demo').hidden = !name || hosted;
     $('test-box').hidden = !!name;
     $('file-error').hidden = true;
+    $('audio-error').hidden = true;
     $('bar-slider').max = score.bars.length;
     $('bar-slider').disabled = score.bars.length === 1;
     $('bar-number').max = score.bars.length;
     $('bar-number').value = 1;
     text($('bar-total'), `/ ${score.bars.length}`);
     drawKeyboard();
-    reseedWait(0);
     syncRange();
-    layout(mode === 'wait' && target() ? target().bar : 0);
+    reseedWait(cursorBar(), !!resume);
+    // Keep restore idle until the user actually plays. The next attack is the saved position.
+    cancelTravel();
+    layout(mode === 'wait' && target() ? target().bar : cursorBar());
     paint();
   }
 
@@ -584,16 +655,25 @@
     if (!events.length) return;
     const kind = data[0] & 0xf0, channel = data[0] & 15;
     let result = null;
+    const matched = hosted && fromMidi ? new Map() : null;
     if (mode === 'wait' && canMatch()) {
       const remaining = updateTravel(now);
       for (const event of events) if (target()) {
+        const bar = target().bar + 1;
+        const position = Math.round(atMs);
         result = practice.message(event.data, event.source, pace === 'free' || remaining === 0);
+        matched?.set(event, { bar, result, position });
         if (result === 'early') {
           // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.
           buffered = buffered || remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
           feedback = buffered ? 'waiting' : 'early';
         } else waitAnswer(result, now);
       }
+    }
+    if (matched) {
+      const observed = { bar: cursorBar() + 1, result: null, position: mode === 'tempo' && running ? Math.round(atMs) : null };
+      const logged = events.map(event => ({ data: event.data, ...(matched.get(event) || observed) }));
+      document.dispatchEvent(new CustomEvent('piano:midi-practice', { detail: { now, logged, state: snapshot() } }));
     }
     const expected = mode === 'wait' && canMatch() ? target().pitches : [];
     const diag = Piano.midiDiagnostic(data, channel, expected, hand === 'both' ? ['left', 'right'] : [hand]);
@@ -759,6 +839,7 @@
     hand = button.dataset.hand;
     for (const b of document.querySelectorAll('[data-hand]')) b.setAttribute('aria-pressed', String(b === button));
     timeline = Piano.makeTimeline(score, hand);
+    if (listening) startAudio();
     reseedWait(bar);
     feedback = 'waiting';
     if (mode === 'wait') {
@@ -766,6 +847,7 @@
       if (!picking && target()) { viewBar = target().bar; page = rowByBar[viewBar]; }
     }
     draw(); paint();
+    if (!listening) checkpoint();
   });
   for (const button of document.querySelectorAll('[data-mode]')) button.addEventListener('click', () => {
     if (mode === button.dataset.mode) return;
@@ -788,6 +870,7 @@
     feedback = 'waiting';
     for (const b of document.querySelectorAll('[data-pace]')) b.setAttribute('aria-pressed', String(b === button));
     paint();
+    checkpoint();
   });
   $('choose').addEventListener('click', () => $('file').click());
   if (hosted) {
@@ -795,7 +878,7 @@
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
         width = elScore.clientWidth; // Reflow when the catalogue reveals practice, even at the previous width.
-        openScore(detail.name, Piano.readMidi(detail.bytes));
+        openScore(detail.name, Piano.readMidi(detail.bytes), detail.resume);
         detail.result = { ok: true };
       } catch (error) { detail.result = { ok: false, error: error.message }; }
     });
