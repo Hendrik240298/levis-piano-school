@@ -28,6 +28,8 @@
   const main = elScore.closest('main');
   const practiceActive = () => !hosted || main.classList.contains('hosted-practice');
   let score, practice, timeline, fileName, importing = 0;
+  const pieceCache = new Map();
+  let record, fingeringDigits = null, fingeringRequest = 0;
   let hand = 'both', mode = 'wait', page = 0, finished = false, feedback = 'waiting', last = '';
   let rows = [], rowByBar = [], viewWidth = 0, effWidth = 0, zoom = 1, drawn;
   let view = 'scroll', pace = 'free', viewBar = 0, stream;
@@ -150,7 +152,7 @@
     if (view === 'scroll') {
       const { d } = stream;
       elScore.innerHTML = `<div class="stream-score" style="height:${Math.round(d.height * zoom)}px"><div class="zoomer zoom-stream" style="width:${effWidth}px;height:${d.height}px;transform:scale(${zoom})">${Engraver.backdrop(stream, effWidth, hand)}<div class="stream-pan" tabindex="0" aria-label="Notenzeile horizontal verschieben"><div class="stream-track" style="width:${effWidth + stream.end - stream.start}px;height:${d.height}px"><div class="stream-strip"></div></div></div><div class="stream-guide" style="top:${d.right - 48}px;height:${d.left - d.right + 56}px" aria-hidden="true"></div></div></div>`;
-    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand)}</div>`;
+    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand, null, fingeringDigits)}</div>`;
     drawn = {
       cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.firstElementChild,
       strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'), programLeft: 0,
@@ -548,10 +550,15 @@
     else setRange(Math.min(bar, loop.first), bar);
   });
 
-  function openScore(name, parsed, resume) {
-    const next = Piano.makeScore(parsed);
+  function openScore(name, next, resume, fromCatalogue = null) {
     stop();
     score = next;
+    record = fromCatalogue;
+    fingeringDigits = null;
+    fingeringRequest++;
+    $('fingering').setAttribute('aria-pressed', 'false');
+    $('fingering').disabled = false;
+    $('fingering-status').hidden = true;
     stream = Engraver.stream(score);
     fileName = name;
     hand = 'both'; loop = picking = drawn = null;
@@ -877,15 +884,60 @@
   });
   $('choose').addEventListener('click', () => $('file').click());
   if (hosted) {
+    const button = $('fingering'), status = $('fingering-status');
+    const show = digits => {
+      const bar = view === 'page' ? rowFirst() : viewBar;
+      fingeringDigits = digits;
+      button.setAttribute('aria-pressed', String(!!digits));
+      button.title = `Fingersatz-Vorschläge ${digits ? 'ausblenden' : 'einblenden'}`;
+      stream = Engraver.stream(score, digits);
+      layout(bar);
+      paint();
+    };
+    button.addEventListener('click', async () => {
+      if (!record) return;
+      status.hidden = true;
+      if (fingeringDigits) { show(null); return; }
+      const opened = record, request = ++fingeringRequest;
+      button.disabled = true;
+      try {
+        if (!opened.fingering) {
+          const response = await fetch(`api/music/${encodeURIComponent(opened.id)}/fingering`, { signal: AbortSignal.timeout(10000) });
+          if (!response.ok) throw new Error('Fingersatz konnte nicht geladen werden.');
+          const value = await response.json();
+          if (value?.digits !== null && (typeof value?.digits !== 'string'
+            || value.digits.length !== opened.score.timed.length || !/^[0-5]+$/.test(value.digits))) throw new Error('Ungültiger Fingersatz.');
+          opened.fingering = value;
+        }
+        if (request !== fingeringRequest) return;
+        const { digits, reason } = opened.fingering;
+        if (digits) show(digits);
+        else {
+          text(status, reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
+            : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
+          status.hidden = false;
+        }
+      } catch {
+        if (request !== fingeringRequest) return;
+        text(status, 'Fingersatz konnte nicht geladen werden. Tippe erneut, um es noch einmal zu versuchen.');
+        status.hidden = false;
+      } finally { if (request === fingeringRequest) button.disabled = false; }
+    });
     document.addEventListener('piano:open-score', ({ detail }) => {
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
         width = elScore.clientWidth; // Reflow when the catalogue reveals practice, even at the previous width.
-        openScore(detail.name, Piano.readMidi(detail.bytes), detail.resume);
+        const entry = pieceCache.get(detail.id) ?? { id: detail.id, score: Piano.makeScore(Piano.readMidi(detail.bytes)) };
+        pieceCache.delete(detail.id);
+        pieceCache.set(detail.id, entry);
+        if (pieceCache.size > 6) pieceCache.delete(pieceCache.keys().next().value);
+        openScore(detail.name, entry.score, detail.resume, entry);
         detail.result = { ok: true };
       } catch (error) { detail.result = { ok: false, error: error.message }; }
     });
     document.addEventListener('piano:close-score', () => {
+      fingeringRequest++;
+      record = null;
       stop();
       cancelPan();
       midiNotes.clear();
@@ -898,7 +950,7 @@
   $('demo').addEventListener('click', () => {
     importing++;
     $('choose').disabled = false;
-    openScore('', demo);
+    openScore('', Piano.makeScore(demo));
   });
   $('file').addEventListener('change', async e => {
     const file = e.target.files[0];
@@ -911,7 +963,7 @@
       if (file.size > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (generation !== importing) return;
-      openScore(file.name.replace(/\.midi?$/i, '') || 'Unbenannt', Piano.readMidi(bytes));
+      openScore(file.name.replace(/\.midi?$/i, '') || 'Unbenannt', Piano.makeScore(Piano.readMidi(bytes)));
     } catch (error) {
       if (generation === importing) {
         $('file-error').textContent = `Datei nicht geöffnet: ${error.message}`;
@@ -1078,6 +1130,7 @@
       button.title = button.disabled ? `${name} sichtbar – mindestens ein Bereich bleibt offen` : `${name} ${pane.hidden ? 'einblenden' : 'ausblenden'}`;
     }
     $('loop-pick').disabled = paneScore.hidden;
+    $('fingering').hidden = !hosted || paneScore.hidden;
     applyPanes();
   }
   function togglePane(other) {
@@ -1162,7 +1215,7 @@
   try { if (localStorage.getItem('lps:chrome') === 'collapsed') setChrome(false, false); } catch { /* keep default */ }
 
   let width = elScore.clientWidth, height = elScore.clientHeight;
-  if (!hosted) openScore('', demo);
+  if (!hosted) openScore('', Piano.makeScore(demo));
   function resize(force = false) {
     if (!practiceActive() || draggingPanes || paneScore.hidden) return;
     if (!force && width === elScore.clientWidth && height === elScore.clientHeight) return;

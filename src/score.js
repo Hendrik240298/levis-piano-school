@@ -107,6 +107,10 @@ const Engraver = (() => {
     const right = top + 44, left = right + gap;
     return { right, left, height: left + bottom };
   }
+
+  function withFingering(d, digits) {
+    return digits ? { right: d.right + 18, left: d.left + 18, height: d.height + 36 } : d;
+  }
   function meterGlyph(v, x, y) {
     const digits = [...String(v)];
     return digits.map((d, i) => glyph(`digit${d}`, x + (i - (digits.length - 1) / 2) * 11, y, true)).join('');
@@ -152,7 +156,7 @@ const Engraver = (() => {
     return graphic;
   }
 
-  function stream(score) {
+  function stream(score, digits = null) {
     let offset = 0;
     const states = score.bars.map((bar, i) => {
       const state = plan(bar, score.bars[i - 1]);
@@ -171,7 +175,7 @@ const Engraver = (() => {
       }
       return a;
     }
-    return { states, d: dimensions(score.bars), start, end: offset, barAtPosition };
+    return { states, d: withFingering(dimensions(score.bars), digits), start, end: offset, barAtPosition, digits };
   }
 
   function backdrop(scroll, width, hand) {
@@ -189,8 +193,8 @@ const Engraver = (() => {
     return `<path class="note-tie" d="M${from} ${start} Q${(from + to) / 2} ${y + 13} ${to} ${end}" fill="none" stroke="currentColor" stroke-width="1.25"/>`;
   }
 
-  function row(states, score, width, hand, scroll = null) {
-    const d = scroll?.d ?? dimensions(states.map(s => s.bar)), staffTop = d.right - 40;
+  function row(states, score, width, hand, scroll = null, digits = scroll?.digits) {
+    const d = scroll?.d ?? withFingering(dimensions(states.map(s => s.bar)), digits), staffTop = d.right - 40;
     const minimum = scroll ? states.reduce((sum, s) => sum + s.extent, 0) : MUSIC_START + PAD + states.reduce((sum, s) => sum + s.minimum, 0);
     const svgWidth = Math.max(Math.floor(width), minimum);
     const extra = (svgWidth - minimum) / states.length;
@@ -239,6 +243,14 @@ const Engraver = (() => {
               if (n.tieOut) graphic += tie(nx + 6, end, y, 'out');
             }
             graphic += '</g>';
+          }
+          if (digits && (hand === 'both' || hand === h)) {
+            const attacks = notes.filter(n => n.hand === h && n.attack);
+            const digit = attacks.length === 1 ? digits[attacks[0].fingerIndex] : null;
+            if (digit && /^[1-5]$/.test(digit)) {
+              const y = h === 'right' ? 14 : d.height - 6;
+              graphic += `<text class="fingering-number" x="${at}" y="${y}" text-anchor="middle">${digit}</text>`;
+            }
           }
         }
       });

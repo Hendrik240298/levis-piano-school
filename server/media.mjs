@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, open, opendir, rename, unlink } from 'node:fs/promises';
+import { access, mkdir, open, opendir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { belongsTo, isAccountId, isDate, isObject, own, validName } from './accounts.mjs';
 import { atomicWrite, DurabilityError, fileInfo, JsonStore, serialQueue } from './store.mjs';
+import Piano from '../src/core.js';
+import { suggestFingers, FINGERING_VERSION, MAX_FINGER_NOTES } from './fingering.mjs';
 
 export class RequestError extends Error {
   constructor(status, message) {
@@ -15,6 +17,7 @@ export class RequestError extends Error {
 
 export const MIDI_LIMIT = 2 * 1024 * 1024;
 export const AUDIO_LIMIT = 20 * 1024 * 1024;
+const MAX_FINGER_CACHE_BYTES = MAX_FINGER_NOTES + 256;
 const MIME = { mid: 'audio/midi', midi: 'audio/midi', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac' };
 const mediaKind = ext => own(MIME, ext) ? (ext === 'mid' || ext === 'midi' ? 'midi' : 'audio') : undefined;
 const validId = id => typeof id === 'string' && /^(?:[a-f0-9]{12}|[a-f0-9]{24})$/.test(id);
@@ -196,6 +199,51 @@ export function createMedia(dataDir, directory, byteLimit, fileLimit) {
       // If cleanup fails, the committed deletion stays deleted and the
       // tombstone is retried at startup or before the next upload.
       await unlink(tombstone).catch(error => { if (error.code !== 'ENOENT') console.error('Media deletion cleanup pending.'); });
+      await unlink(path.join(dataDir, 'fingering', `${id}.json`)).catch(error => {
+        if (error.code !== 'ENOENT') console.error('Fingering cache cleanup pending.');
+      });
+    });
+  }
+
+  function fingering(id) {
+    return serial(async () => {
+      await index.assertAvailable();
+      const entry = validId(id) && (await index.load()).find(item => item.id === id && item.kind === 'midi');
+      if (!entry) throw missing();
+      const dir = path.join(dataDir, 'fingering'), cache = path.join(dir, `${id}.json`);
+      const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+      try {
+        const handle = await open(cache, flags);
+        try {
+          const stat = await handle.stat();
+          if (stat.isFile() && stat.size <= MAX_FINGER_CACHE_BYTES) {
+            const value = JSON.parse(await handle.readFile('utf8'));
+            if (value?.version === FINGERING_VERSION && (typeof value.digits === 'string'
+              ? /^[0-5]+$/.test(value.digits) && value.reason === null
+              : value.digits === null && ['hands', 'passages'].includes(value.reason))) return value;
+          }
+        } finally { await handle.close(); }
+      } catch (error) {
+        if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      }
+      const handle = await open(pathname(fileName(entry)), flags);
+      let bytes;
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.size !== entry.bytes || info.size > MIDI_LIMIT) throw new Error('Persistent MIDI is unavailable.');
+        bytes = await handle.readFile();
+      } finally { await handle.close(); }
+      let score;
+      try { score = Piano.makeScore(Piano.readMidi(bytes)); }
+      catch { throw new RequestError(422, 'Die MIDI-Datei kann nicht für Fingersatz gelesen werden.'); }
+      const digits = suggestFingers(score);
+      const value = { version: FINGERING_VERSION, digits, reason: digits ? null : score.explicitFingeringHands ? 'passages' : 'hands' };
+      // Derived data is disposable: a storage problem should not prevent practice.
+      try {
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await atomicWrite(cache, JSON.stringify(value));
+      } catch { console.warn('Fingering cache not saved.'); }
+      return value;
     });
   }
 
@@ -241,6 +289,6 @@ export function createMedia(dataDir, directory, byteLimit, fileLimit) {
       await checkFiles(await index.load());
     }),
     recover: () => serial(async () => reconcile(await index.load())),
-    view, send, upload, remove,
+    view, send, upload, remove, fingering,
   };
 }

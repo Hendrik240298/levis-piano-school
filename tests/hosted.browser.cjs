@@ -503,6 +503,44 @@ test('Weiterüben uses the readable primary button colors and wraps on a phone',
   assert.equal(await resume.evaluate(button => button.scrollWidth <= button.clientWidth), true, 'long title must wrap inside the button');
 });
 
+test('hosted fingering is opt-in, follows both score views and reuses the piece result', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
+  let requests = 0;
+  await catalogue(page, [piece('labelled', 'Eigenes Stück'), piece('unknown', 'Andere Datei')]);
+  await page.route('**/api/music/labelled/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/music/unknown/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/music/labelled/fingering', route => { requests++; return json(route, { digits: '23', reason: null }); });
+  await page.route('**/api/music/unknown/fingering', route => json(route, { digits: null, reason: 'hands' }));
+  await page.goto(origin);
+  await tileButton(page, 'Eigenes Stück').click();
+  const toggle = page.getByRole('button', { name: 'Fingersatz', exact: true });
+  const numbers = page.locator('#score .fingering-number');
+  await toggle.waitFor();
+  assert.equal(await numbers.count(), 0);
+  assert.equal(requests, 0);
+  await toggle.click();
+  await numbers.first().waitFor();
+  assert.deepEqual(await numbers.allTextContents(), ['2', '3']);
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  assert.deepEqual(await numbers.allTextContents(), ['2']);
+  await page.locator('#bar-number').fill('6');
+  await page.locator('#bar-number').press('Enter');
+  assert.deepEqual(await numbers.allTextContents(), ['3']);
+  await toggle.click();
+  assert.equal(await numbers.count(), 0);
+  await back(page).click();
+  await tileButton(page, 'Eigenes Stück').click();
+  await toggle.click();
+  await numbers.first().waitFor();
+  assert.equal(requests, 1);
+  await back(page).click();
+  await tileButton(page, 'Andere Datei').click();
+  await toggle.click();
+  await page.getByText(/eindeutig benannte Handspuren/).waitFor();
+  assert.equal(await numbers.count(), 0);
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+});
+
 test('practice journal presents days and pieces, not sessions, with an explicit export', async t => {
   const page = await pageFor(t, { timezoneId: 'Europe/Berlin' });
   let tz;

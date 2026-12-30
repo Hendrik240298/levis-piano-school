@@ -1,8 +1,13 @@
 # Changelog
 
+## 1.5.0 – 2026-12-30
+
+- **Fingersatz-Vorschläge** im Server-Modus: Der kleine „123“-Schalter in der Trennleiste blendet Fingersatz-Ziffern über dem Violin- und unter dem Basssystem ein. Der Server berechnet sie pro Stück einmalig aus dem MIDI und speichert das Ergebnis unter `data/fingering/`.
+- Voraussetzung sind eindeutig benannte Handspuren (Tracknamen wie `Right Hand` / `Left Hand`). Ohne sie, bei Akkorden oder unsauberen Passagen bleibt die Stelle leer statt eine fragwürdige Ziffer zu zeigen. Die Ziffern sind ein Vorschlag zum Ausblenden vor dem freien Spielen; das Übepult bewertet weiterhin nur die gespielte Taste, nicht den Finger.
+
 ## 1.4.1 – 2026-12-30
 
-- In der Übeansicht lassen sich Notenblatt und Klaviatur über zwei kleine Symbole in der Trennleiste einzeln ausblenden. Die Auswahl bleibt im Browser gespeichert; beim Einblenden kehrt die bisherige Aufteilung zurück.
+- In der Übersicht lassen sich Notenblatt und Klaviatur über zwei kleine Symbole in der Trennleiste einzeln ausblenden. Die Auswahl bleibt im Browser gespeichert; beim Einblenden kehrt die bisherige Aufteilung zurück.
 - **Weiterüben** im Katalog verwendet wieder den dunkelgrünen Button-Hintergrund. Lange Stücktitel brechen auf kleinen Bildschirmen um.
 
 ## 1.4.0 – 2026-12-30

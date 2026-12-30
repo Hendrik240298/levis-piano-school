@@ -404,6 +404,11 @@ export function createServer(options = {}) {
       if (route.length === 2 && method === 'GET') return sendJson(res, 200, (await media.load()).map(entry => media.view(entry, user)));
       if (route.length === 2 && method === 'POST') return sendJson(res, 200, await handleUpload(req, user, authorize));
       if (route.length === 4 && route[3] === 'file' && (method === 'GET' || method === 'HEAD')) return media.send(req, res, route[2]);
+      if (route.length === 4 && route[3] === 'fingering' && method === 'GET') {
+        const value = await media.fingering(route[2]);
+        await authorize();
+        return sendJson(res, 200, value);
+      }
       if (route.length === 3 && method === 'DELETE') {
         await media.remove(route[2], user, authorize);
         return sendJson(res, 200, {});

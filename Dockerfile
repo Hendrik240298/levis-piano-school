@@ -14,6 +14,7 @@ FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=8086 DATA_DIR=/data
 COPY server ./server
+COPY src/core.js ./src/core.js
 COPY --from=build /app/dist ./dist
 RUN mkdir -m 0700 /data && chown node:node /data
 USER node

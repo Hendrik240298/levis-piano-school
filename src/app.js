@@ -283,7 +283,7 @@
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (request !== selection) return;
       // Dispatch is synchronous. The practice UI must acknowledge a rendered score.
-      const detail = { name: item.name, bytes, resume, result: null };
+      const detail = { name: item.name, id: item.id, bytes, resume, result: null };
       document.dispatchEvent(new CustomEvent('piano:open-score', { detail }));
       if (!detail.result?.ok) throw new Error(`Datei nicht geöffnet: ${detail.result?.error || 'Übepult nicht erreichbar.'}`);
       returnTile = { grid, id: item.id };

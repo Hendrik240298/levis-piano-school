@@ -59,6 +59,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
 .hosted-version{color:var(--muted);font:.72rem/1.3 var(--mono);white-space:nowrap}.gate-card .hosted-version{align-self:flex-end;margin-top:3px}
 .practice-resume{margin:6px 0}.resume-action{width:fit-content;max-width:100%;padding:8px 12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .journal-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.journal-stats>p{grid-column:1/-1}.journal-stats h3{margin:0 0 7px;font:650 .76rem var(--mono);color:var(--green)}.journal-stats li{overflow-wrap:anywhere}.journal-total{display:block;color:var(--muted);font-size:.84rem}
+.fingering-toggle{font:650 .72rem var(--mono);letter-spacing:.015em}.fingering-number{fill:var(--green);font:700 15px var(--mono);pointer-events:none}
 </style>
 </head>
 <body>
@@ -66,7 +67,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.4.1</small>
+    <small class="hosted-version" id="hosted-version">v1.5.0</small>
   </div>
 </section>
 <main class="app">
@@ -144,11 +145,12 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
           <select id="midi-picker"></select>
         </details>
       </div>
-      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.4.1</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
+      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.5.0</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
   <p class="banner error" id="practice-save-error" role="status" hidden></p>
+  <p class="banner" id="fingering-status" role="status" hidden></p>
   <div class="panes" id="panes">
     <section class="pane pane-score" id="pane-score" aria-label="Notenblatt">
       <div id="score" class="score" aria-label="Klaviernoten"></div>
@@ -156,6 +158,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
     <div class="pane-divider" id="pane-divider">
       <div class="grip" id="pane-grip" role="separator" aria-orientation="horizontal" aria-label="Aufteilung zwischen Notenblatt und Klaviatur" aria-valuemin="15" aria-valuemax="85" aria-valuenow="50" tabindex="0" title="Ziehen oder Pfeiltasten zum Teilen. Doppeltipp stellt die Mitte wieder her."></div>
       <div class="pane-actions" role="group" aria-label="Sichtbare Übebereiche">
+        <button id="fingering" class="icon pane-toggle fingering-toggle" type="button" aria-pressed="false" aria-controls="score" aria-label="Fingersatz" title="Fingersatz-Vorschläge einblenden" hidden><span aria-hidden="true">123</span></button>
         <button id="swap" class="icon" type="button" aria-label="Notenblatt und Klaviatur tauschen" title="Notenblatt und Klaviatur tauschen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M6.5 6.5 10 3l3.5 3.5M6.5 13.5 10 17l3.5-3.5"/></svg></button>
         <button id="toggle-score" class="icon pane-toggle" type="button" aria-pressed="true" aria-controls="pane-score" aria-label="Notenblatt" title="Notenblatt ausblenden"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 13V4l5-1v6l-5 1"/><ellipse cx="8.5" cy="13.5" rx="2.5" ry="2"/><path class="pane-off" d="M3 3l14 14"/></svg></button>
         <button id="toggle-keys" class="icon pane-toggle" type="button" aria-pressed="true" aria-controls="pane-keys" aria-label="Klaviatur" title="Klaviatur ausblenden"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><path d="M7.5 4.5v11m5-11v11M6 4.5v5h3v-5m2 0v5h3v-5"/><path class="pane-off" d="M3 3l14 14"/></svg></button>
@@ -336,11 +339,16 @@ const Piano = (() => {
     for (const m of meters) meterAt.set(m.tick, m);
     const changes = [...meterAt].sort(([a], [b]) => a - b);
     const handOf = new Map();
+    const explicitHands = new Map();
     for (const [track, label] of names) {
+      if (/^(?:right(?: hand)?|rechte? hand|rh)$/i.test(label.trim())) explicitHands.set(track, 'right');
+      if (/^(?:left(?: hand)?|linke? hand|lh)$/i.test(label.trim())) explicitHands.set(track, 'left');
       if (/\b(right(?: hand)?|rechte? hand|rh)\b/i.test(label)) handOf.set(track, 'right');
       if (/\b(left(?: hand)?|linke? hand|lh)\b/i.test(label)) handOf.set(track, 'left');
     }
     const ordered = [...notes].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+    const hands = new Set(ordered.map(note => explicitHands.get(note.track)));
+    const explicitFingeringHands = hands.size === 2 && hands.has('left') && hands.has('right');
     const last = ordered.reduce((end, n) => Math.max(end, n.end), 0);
     const bars = [], events = [], timed = [];
     const clock = makeClock(ppq, tempos);
@@ -362,7 +370,7 @@ const Piano = (() => {
         const same = event.notes.find(n => n.pitch === note.pitch && n.hand === hand);
         if (same) same.end = Math.max(same.end, noteEnd);
         else event.notes.push({ pitch: note.pitch, hand, end: noteEnd });
-        const time = { pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end,
+        const time = { pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end, index: timed.length,
           start: clock.toMs(note.start), end: clock.toMs(note.end), velocity: note.velocity };
         if (note.soundEnd > note.end) time.soundEnd = clock.toMs(note.soundEnd);
         timed.push(time);
@@ -373,7 +381,7 @@ const Piano = (() => {
       rawStart = rawEnd;
     }
     engraveDurations(bars, timed, grid);
-    return { bars, events, timed, clock };
+    return { bars, events, timed, clock, explicitFingeringHands };
   }
 
   const noteValues = [32, 24, 16, 12, 8, 6, 4, 3, 2, 1];
@@ -390,6 +398,7 @@ const Piano = (() => {
           if (++segments > 120000) throw new Error('Diese MIDI-Datei enthält zu viele Notenabschnitte und wird nicht unterstützt.');
           const end = tick + noteValues.find(value => value <= limit - tick);
           bar.notated.push({ pitch: note.pitch, hand: note.hand, tick, end, attack: prior === null,
+            fingerIndex: prior === null ? note.index : null,
             tieFrom: prior === null ? null : prior.bar === i ? prior.tick : 'bar', tieOut: end === limit && crosses });
           prior = { bar: i, tick };
           tick = end;
@@ -609,6 +618,8 @@ const Piano = (() => {
 
   return { readMidi, makeScore, makeTimeline, barAt, spanFor, tempoFrame, tempoOrigin, waitLeg, followLeg, waitFrame, stepsFor, swipeDirection, project, barNumber, midiDiagnostic, MidiNotes, Practice };
 })();
+
+if (typeof module !== 'undefined') module.exports = Piano;
 </script>
 <script>
 
@@ -723,6 +734,10 @@ const Engraver = (() => {
     const right = top + 44, left = right + gap;
     return { right, left, height: left + bottom };
   }
+
+  function withFingering(d, digits) {
+    return digits ? { right: d.right + 18, left: d.left + 18, height: d.height + 36 } : d;
+  }
   function meterGlyph(v, x, y) {
     const digits = [...String(v)];
     return digits.map((d, i) => glyph(`digit${d}`, x + (i - (digits.length - 1) / 2) * 11, y, true)).join('');
@@ -768,7 +783,7 @@ const Engraver = (() => {
     return graphic;
   }
 
-  function stream(score) {
+  function stream(score, digits = null) {
     let offset = 0;
     const states = score.bars.map((bar, i) => {
       const state = plan(bar, score.bars[i - 1]);
@@ -787,7 +802,7 @@ const Engraver = (() => {
       }
       return a;
     }
-    return { states, d: dimensions(score.bars), start, end: offset, barAtPosition };
+    return { states, d: withFingering(dimensions(score.bars), digits), start, end: offset, barAtPosition, digits };
   }
 
   function backdrop(scroll, width, hand) {
@@ -805,8 +820,8 @@ const Engraver = (() => {
     return `<path class="note-tie" d="M${from} ${start} Q${(from + to) / 2} ${y + 13} ${to} ${end}" fill="none" stroke="currentColor" stroke-width="1.25"/>`;
   }
 
-  function row(states, score, width, hand, scroll = null) {
-    const d = scroll?.d ?? dimensions(states.map(s => s.bar)), staffTop = d.right - 40;
+  function row(states, score, width, hand, scroll = null, digits = scroll?.digits) {
+    const d = scroll?.d ?? withFingering(dimensions(states.map(s => s.bar)), digits), staffTop = d.right - 40;
     const minimum = scroll ? states.reduce((sum, s) => sum + s.extent, 0) : MUSIC_START + PAD + states.reduce((sum, s) => sum + s.minimum, 0);
     const svgWidth = Math.max(Math.floor(width), minimum);
     const extra = (svgWidth - minimum) / states.length;
@@ -855,6 +870,14 @@ const Engraver = (() => {
               if (n.tieOut) graphic += tie(nx + 6, end, y, 'out');
             }
             graphic += '</g>';
+          }
+          if (digits && (hand === 'both' || hand === h)) {
+            const attacks = notes.filter(n => n.hand === h && n.attack);
+            const digit = attacks.length === 1 ? digits[attacks[0].fingerIndex] : null;
+            if (digit && /^[1-5]$/.test(digit)) {
+              const y = h === 'right' ? 14 : d.height - 6;
+              graphic += `<text class="fingering-number" x="${at}" y="${y}" text-anchor="middle">${digit}</text>`;
+            }
           }
         }
       });
@@ -1055,6 +1078,8 @@ globalThis.ReferenceAudio = (() => {
   const main = elScore.closest('main');
   const practiceActive = () => !hosted || main.classList.contains('hosted-practice');
   let score, practice, timeline, fileName, importing = 0;
+  const pieceCache = new Map();
+  let record, fingeringDigits = null, fingeringRequest = 0;
   let hand = 'both', mode = 'wait', page = 0, finished = false, feedback = 'waiting', last = '';
   let rows = [], rowByBar = [], viewWidth = 0, effWidth = 0, zoom = 1, drawn;
   let view = 'scroll', pace = 'free', viewBar = 0, stream;
@@ -1177,7 +1202,7 @@ globalThis.ReferenceAudio = (() => {
     if (view === 'scroll') {
       const { d } = stream;
       elScore.innerHTML = `<div class="stream-score" style="height:${Math.round(d.height * zoom)}px"><div class="zoomer zoom-stream" style="width:${effWidth}px;height:${d.height}px;transform:scale(${zoom})">${Engraver.backdrop(stream, effWidth, hand)}<div class="stream-pan" tabindex="0" aria-label="Notenzeile horizontal verschieben"><div class="stream-track" style="width:${effWidth + stream.end - stream.start}px;height:${d.height}px"><div class="stream-strip"></div></div></div><div class="stream-guide" style="top:${d.right - 48}px;height:${d.left - d.right + 56}px" aria-hidden="true"></div></div></div>`;
-    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand)}</div>`;
+    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand, null, fingeringDigits)}</div>`;
     drawn = {
       cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.firstElementChild,
       strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'), programLeft: 0,
@@ -1575,10 +1600,15 @@ globalThis.ReferenceAudio = (() => {
     else setRange(Math.min(bar, loop.first), bar);
   });
 
-  function openScore(name, parsed, resume) {
-    const next = Piano.makeScore(parsed);
+  function openScore(name, next, resume, fromCatalogue = null) {
     stop();
     score = next;
+    record = fromCatalogue;
+    fingeringDigits = null;
+    fingeringRequest++;
+    $('fingering').setAttribute('aria-pressed', 'false');
+    $('fingering').disabled = false;
+    $('fingering-status').hidden = true;
     stream = Engraver.stream(score);
     fileName = name;
     hand = 'both'; loop = picking = drawn = null;
@@ -1904,15 +1934,60 @@ globalThis.ReferenceAudio = (() => {
   });
   $('choose').addEventListener('click', () => $('file').click());
   if (hosted) {
+    const button = $('fingering'), status = $('fingering-status');
+    const show = digits => {
+      const bar = view === 'page' ? rowFirst() : viewBar;
+      fingeringDigits = digits;
+      button.setAttribute('aria-pressed', String(!!digits));
+      button.title = `Fingersatz-Vorschläge ${digits ? 'ausblenden' : 'einblenden'}`;
+      stream = Engraver.stream(score, digits);
+      layout(bar);
+      paint();
+    };
+    button.addEventListener('click', async () => {
+      if (!record) return;
+      status.hidden = true;
+      if (fingeringDigits) { show(null); return; }
+      const opened = record, request = ++fingeringRequest;
+      button.disabled = true;
+      try {
+        if (!opened.fingering) {
+          const response = await fetch(`api/music/${encodeURIComponent(opened.id)}/fingering`, { signal: AbortSignal.timeout(10000) });
+          if (!response.ok) throw new Error('Fingersatz konnte nicht geladen werden.');
+          const value = await response.json();
+          if (value?.digits !== null && (typeof value?.digits !== 'string'
+            || value.digits.length !== opened.score.timed.length || !/^[0-5]+$/.test(value.digits))) throw new Error('Ungültiger Fingersatz.');
+          opened.fingering = value;
+        }
+        if (request !== fingeringRequest) return;
+        const { digits, reason } = opened.fingering;
+        if (digits) show(digits);
+        else {
+          text(status, reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
+            : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
+          status.hidden = false;
+        }
+      } catch {
+        if (request !== fingeringRequest) return;
+        text(status, 'Fingersatz konnte nicht geladen werden. Tippe erneut, um es noch einmal zu versuchen.');
+        status.hidden = false;
+      } finally { if (request === fingeringRequest) button.disabled = false; }
+    });
     document.addEventListener('piano:open-score', ({ detail }) => {
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
         width = elScore.clientWidth; // Reflow when the catalogue reveals practice, even at the previous width.
-        openScore(detail.name, Piano.readMidi(detail.bytes), detail.resume);
+        const entry = pieceCache.get(detail.id) ?? { id: detail.id, score: Piano.makeScore(Piano.readMidi(detail.bytes)) };
+        pieceCache.delete(detail.id);
+        pieceCache.set(detail.id, entry);
+        if (pieceCache.size > 6) pieceCache.delete(pieceCache.keys().next().value);
+        openScore(detail.name, entry.score, detail.resume, entry);
         detail.result = { ok: true };
       } catch (error) { detail.result = { ok: false, error: error.message }; }
     });
     document.addEventListener('piano:close-score', () => {
+      fingeringRequest++;
+      record = null;
       stop();
       cancelPan();
       midiNotes.clear();
@@ -1925,7 +2000,7 @@ globalThis.ReferenceAudio = (() => {
   $('demo').addEventListener('click', () => {
     importing++;
     $('choose').disabled = false;
-    openScore('', demo);
+    openScore('', Piano.makeScore(demo));
   });
   $('file').addEventListener('change', async e => {
     const file = e.target.files[0];
@@ -1938,7 +2013,7 @@ globalThis.ReferenceAudio = (() => {
       if (file.size > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (generation !== importing) return;
-      openScore(file.name.replace(/\.midi?$/i, '') || 'Unbenannt', Piano.readMidi(bytes));
+      openScore(file.name.replace(/\.midi?$/i, '') || 'Unbenannt', Piano.makeScore(Piano.readMidi(bytes)));
     } catch (error) {
       if (generation === importing) {
         $('file-error').textContent = `Datei nicht geöffnet: ${error.message}`;
@@ -2105,6 +2180,7 @@ globalThis.ReferenceAudio = (() => {
       button.title = button.disabled ? `${name} sichtbar – mindestens ein Bereich bleibt offen` : `${name} ${pane.hidden ? 'einblenden' : 'ausblenden'}`;
     }
     $('loop-pick').disabled = paneScore.hidden;
+    $('fingering').hidden = !hosted || paneScore.hidden;
     applyPanes();
   }
   function togglePane(other) {
@@ -2189,7 +2265,7 @@ globalThis.ReferenceAudio = (() => {
   try { if (localStorage.getItem('lps:chrome') === 'collapsed') setChrome(false, false); } catch { /* keep default */ }
 
   let width = elScore.clientWidth, height = elScore.clientHeight;
-  if (!hosted) openScore('', demo);
+  if (!hosted) openScore('', Piano.makeScore(demo));
   function resize(force = false) {
     if (!practiceActive() || draggingPanes || paneScore.hidden) return;
     if (!force && width === elScore.clientWidth && height === elScore.clientHeight) return;
@@ -2495,7 +2571,7 @@ globalThis.ReferenceAudio = (() => {
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (request !== selection) return;
       // Dispatch is synchronous. The practice UI must acknowledge a rendered score.
-      const detail = { name: item.name, bytes, resume, result: null };
+      const detail = { name: item.name, id: item.id, bytes, resume, result: null };
       document.dispatchEvent(new CustomEvent('piano:open-score', { detail }));
       if (!detail.result?.ok) throw new Error(`Datei nicht geöffnet: ${detail.result?.error || 'Übepult nicht erreichbar.'}`);
       returnTile = { grid, id: item.id };

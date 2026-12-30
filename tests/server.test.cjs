@@ -327,6 +327,42 @@ async function upload(user, name = 'Test.mid', bytes = TEST_MIDI) {
   return response.json();
 }
 
+test('hosted fingering is private to the catalogue and cached across server restarts', async () => {
+  const track = (name, pitch) => {
+    const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name), 0, 0x90, pitch, 80,
+      96, 0x80, pitch, 0, 0, 0x90, pitch + 2, 80, 96, 0x80, pitch + 2, 0, 0, 0xff, 0x2f, 0]);
+    return Buffer.concat([Buffer.from([77, 84, 114, 107, 0, 0, 0, body.length]), body]);
+  };
+  const midi = Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96]),
+    track('Right Hand', 60), track('Left Hand', 48)]);
+  let server = await startServer();
+  try {
+    let user = await setup(server.base);
+    const piece = await upload(user, 'Original.mid', midi);
+    const unnamed = await upload(user, 'Ohne Handspuren.mid');
+    const url = `/api/music/${piece.id}/fingering`;
+    assert.equal((await client(server.base).call('GET', url)).status, 401);
+    const response = await user.call('GET', url);
+    assert.equal(response.status, 200);
+    const first = await response.json();
+    assert.match(first.digits, /^[1-5]{4}$/);
+    assert.equal((await (await user.call('GET', `/api/music/${unnamed.id}/fingering`)).json()).reason, 'hands');
+    const { statSync } = require('node:fs');
+    const cache = path.join(server.dataDir, 'fingering', `${piece.id}.json`);
+    const inode = statSync(cache).ino;
+    const cookie = user.cookie;
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir: server.dataDir, allowSetup: false });
+    user = client(server.base);
+    user.cookie = cookie;
+    assert.deepEqual(await (await user.call('GET', url)).json(), first);
+    assert.equal(statSync(cache).ino, inode, 'unchanged result is not recomputed and rewritten');
+    assert.equal((await user.call('DELETE', `/api/music/${piece.id}`)).status, 200);
+    assert.equal(existsSync(cache), false);
+    assert.equal((await user.call('GET', url)).status, 404);
+  } finally { await server.stop(); }
+});
+
 test('alpha files migrate automatically with existing cookies, invites and catalogue intact', async () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'levis-alpha-'));
   const put = (file, value) => writeFileSync(path.join(dataDir, file), JSON.stringify(value));

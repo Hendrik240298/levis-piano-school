@@ -20,6 +20,26 @@ const pianoTrack = [0, 0x90, 60, 80, 2, 64, 80, 94, 60, 0, 0, 64, 0,
   96, 0x90, 48, 80, 96, 0x80, 48, 0, ...end];
 const json = value => JSON.parse(JSON.stringify(value));
 
+test('fingering uses clearly named hands, looks ahead through scales and skips chords', async () => {
+  const Piano = lib();
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const keys = [60, 62, 64, 65, 67, 69, 71, 72];
+  const notes = keys.flatMap((pitch, i) => [
+    { track: 0, pitch, start: 96 * i, end: 96 * (i + 1) },
+    { track: 1, pitch: pitch - 12, start: 96 * i, end: 96 * (i + 1) },
+  ]);
+  const chord = [60, 64, 67].map(pitch => ({ track: 0, pitch, start: 1000, end: 1050 }));
+  const names = new Map([[0, 'Right Hand'], [1, 'Linke Hand']]);
+  const score = Piano.makeScore({ ppq: 96, notes: [...notes, ...chord], names });
+  const digits = suggestFingers(score);
+  for (const [hand, expected] of [['right', '12312345'], ['left', '54321321']]) {
+    assert.equal(score.timed.slice(0, 16).map((n, i) => n.hand === hand ? digits[i] : '').join(''), expected);
+  }
+  assert.equal(digits.slice(-3), '000');
+  const ambiguous = Piano.makeScore({ ppq: 96, notes, names: new Map([[0, 'Right Hand'], [1, 'Piano']]) });
+  assert.equal(suggestFingers(ambiguous), null);
+});
+
 test('loads format 0 running status and preserves durations', () => {
   const parsed = lib().readMidi(midi([pianoTrack]));
   assert.equal(parsed.ppq, 96);

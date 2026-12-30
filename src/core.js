@@ -151,11 +151,16 @@ const Piano = (() => {
     for (const m of meters) meterAt.set(m.tick, m);
     const changes = [...meterAt].sort(([a], [b]) => a - b);
     const handOf = new Map();
+    const explicitHands = new Map();
     for (const [track, label] of names) {
+      if (/^(?:right(?: hand)?|rechte? hand|rh)$/i.test(label.trim())) explicitHands.set(track, 'right');
+      if (/^(?:left(?: hand)?|linke? hand|lh)$/i.test(label.trim())) explicitHands.set(track, 'left');
       if (/\b(right(?: hand)?|rechte? hand|rh)\b/i.test(label)) handOf.set(track, 'right');
       if (/\b(left(?: hand)?|linke? hand|lh)\b/i.test(label)) handOf.set(track, 'left');
     }
     const ordered = [...notes].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+    const hands = new Set(ordered.map(note => explicitHands.get(note.track)));
+    const explicitFingeringHands = hands.size === 2 && hands.has('left') && hands.has('right');
     const last = ordered.reduce((end, n) => Math.max(end, n.end), 0);
     const bars = [], events = [], timed = [];
     const clock = makeClock(ppq, tempos);
@@ -177,7 +182,7 @@ const Piano = (() => {
         const same = event.notes.find(n => n.pitch === note.pitch && n.hand === hand);
         if (same) same.end = Math.max(same.end, noteEnd);
         else event.notes.push({ pitch: note.pitch, hand, end: noteEnd });
-        const time = { pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end,
+        const time = { pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end, index: timed.length,
           start: clock.toMs(note.start), end: clock.toMs(note.end), velocity: note.velocity };
         if (note.soundEnd > note.end) time.soundEnd = clock.toMs(note.soundEnd);
         timed.push(time);
@@ -188,7 +193,7 @@ const Piano = (() => {
       rawStart = rawEnd;
     }
     engraveDurations(bars, timed, grid);
-    return { bars, events, timed, clock };
+    return { bars, events, timed, clock, explicitFingeringHands };
   }
 
   const noteValues = [32, 24, 16, 12, 8, 6, 4, 3, 2, 1];
@@ -205,6 +210,7 @@ const Piano = (() => {
           if (++segments > 120000) throw new Error('Diese MIDI-Datei enthält zu viele Notenabschnitte und wird nicht unterstützt.');
           const end = tick + noteValues.find(value => value <= limit - tick);
           bar.notated.push({ pitch: note.pitch, hand: note.hand, tick, end, attack: prior === null,
+            fingerIndex: prior === null ? note.index : null,
             tieFrom: prior === null ? null : prior.bar === i ? prior.tick : 'bar', tieOut: end === limit && crosses });
           prior = { bar: i, tick };
           tick = end;
@@ -424,3 +430,5 @@ const Piano = (() => {
 
   return { readMidi, makeScore, makeTimeline, barAt, spanFor, tempoFrame, tempoOrigin, waitLeg, followLeg, waitFrame, stepsFor, swipeDirection, project, barNumber, midiDiagnostic, MidiNotes, Practice };
 })();
+
+if (typeof module !== 'undefined') module.exports = Piano;
