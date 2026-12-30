@@ -75,6 +75,10 @@ Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` o
 - Web MIDI benötigt einen geeigneten Browser. Safari unterstützt es nicht; Chrome, Edge und andere Chromium-basierte Browser sowie MIDIWeb Browser auf dem iPad können es bereitstellen.
 - Die MIDI-Datei bleibt im eigenständigen Betrieb vollständig im Browser. Im Server-Modus werden hochgeladene Katalogdateien dagegen auf dem Server gespeichert und sind für alle Angemeldeten sichtbar.
 
+## Ressourcenbedarf
+
+Der Server läuft als schlanker Node-Container ohne externe Laufzeit-Abhängigkeiten. Im Betrieb benötigt er rund 18 MiB Arbeitsspeicher und im Leerlauf praktisch 0 % CPU — Rechenzeit fällt nur kurzzeitig an, während Anfragen bedient werden. Das Container-Image ist nach dem Multi-Stage-Build etwa 240 MB groß. Ein separater Datenbank- oder Cache-Dienst ist nicht nötig; der gesamte Zustand liegt als Dateien im eingebundenen Datenverzeichnis. Damit ist der Betrieb auch auf kleiner Hardware problemlos möglich.
+
 ## Optional: einzelne HTML-Datei
 
 Für eine Übung ohne Server kannst du die [HTML-Datei herunterladen](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html) und direkt öffnen. Sie lädt MIDI-Dateien lokal und braucht kein Konto. Katalog, Weiterüben, Statistik und persönliche Fingersätze gibt es nur in der gehosteten App. Wenn der Browser an einer lokalen Datei kein Web MIDI anbietet, kannst du `npm run serve` verwenden (benötigt Python 3) und `http://localhost:8080` öffnen.
