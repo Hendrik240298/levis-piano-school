@@ -41,6 +41,71 @@ test('fingering uses clearly named hands, looks ahead through scales and skips c
   assert.equal(suggestFingers(ambiguous), null);
 });
 
+test('a finger override anchors only the following notes in its hand and phrase', async () => {
+  const Piano = lib();
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const right = [64, 62, 60, 59, 57, 55, 53, 52, 50];
+  const left = [48, 50, 52, 53, 55, 57, 59, 60, 62];
+  const notes = [0, 1].flatMap(track => (track ? left : right)
+    .map((pitch, i) => ({ track, pitch, start: 96 * i, end: 96 * (i + 1) })));
+  const names = new Map([[0, 'Right Hand'], [1, 'Left Hand']]);
+  const score = Piano.makeScore({ ppq: 96, notes, names });
+  const digitsFor = (digits, hand) => score.timed.filter(note => note.hand === hand).map(note => digits[note.index]).join('');
+  const base = suggestFingers(score);
+  assert.equal(digitsFor(base, 'right'), '543214321');
+  const anchor = score.timed.find(note => note.hand === 'right' && note.pitch === 62);
+  const adjusted = suggestFingers(score, { [anchor.index]: 2 });
+  assert.equal(digitsFor(adjusted, 'right'), '521321321');
+  assert.equal(digitsFor(adjusted, 'left'), digitsFor(base, 'left'));
+});
+
+test('a later finger override leaves the already resolved prefix untouched', async () => {
+  const Piano = lib();
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const right = [64, 62, 60, 59, 57, 55, 53, 52, 50];
+  const left = [48, 50, 52, 53, 55, 57, 59, 60, 62];
+  const notes = [0, 1].flatMap(track => (track ? left : right)
+    .map((pitch, i) => ({ track, pitch, start: 96 * i, end: 96 * (i + 1) })));
+  const score = Piano.makeScore({ ppq: 96, notes, names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const hand = score.timed.filter(note => note.hand === 'right');
+  const digits = suggestFingers(score, { [hand[1].index]: 2, [hand[5].index]: 4 });
+  assert.equal(hand.map(note => digits[note.index]).join(''), '521324321');
+});
+
+test('a later anchor preserves the prefix resolved with full-suffix lookahead', async () => {
+  const Piano = lib();
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const right = [69, 67, 72, 69];
+  const left = [48, 50, 52, 53];
+  const notes = right.flatMap((pitch, i) => [
+    { track: 1, pitch: left[i], start: 96 * i, end: 96 * (i + 1) },
+    { track: 0, pitch, start: 96 * i, end: 96 * (i + 1) },
+  ]);
+  const score = Piano.makeScore({ ppq: 96, notes, names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const hand = score.timed.filter(note => note.hand === 'right');
+  const digitsFor = digits => hand.map(note => digits[note.index]).join('');
+  assert.equal(hand.map(note => note.index).join(','), '1,3,5,7');
+  const anchored = suggestFingers(score, { 1: 4 });
+  assert.equal(digitsFor(anchored), '4253');
+  const adjusted = suggestFingers(score, { 1: 4, 5: 1 });
+  assert.equal(digitsFor(adjusted), '4213');
+});
+
+test('a finger anchor does not cross an existing phrase break', async () => {
+  const Piano = lib();
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const right = [[62, 0], [60, 96], [64, 384], [65, 480], [67, 576]];
+  const left = [[50, 0], [48, 96], [52, 384], [53, 480], [55, 576]];
+  const notes = [0, 1].flatMap(track => (track ? left : right)
+    .map(([pitch, start]) => ({ track, pitch, start, end: start + 96 })));
+  const score = Piano.makeScore({ ppq: 96, notes, names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const hand = score.timed.filter(note => note.hand === 'right');
+  const base = suggestFingers(score);
+  const adjusted = suggestFingers(score, { [hand[0].index]: 2 });
+  assert.equal(hand.slice(0, 2).map(note => adjusted[note.index]).join(''), '21');
+  assert.equal(hand.slice(2).map(note => adjusted[note.index]).join(''), hand.slice(2).map(note => base[note.index]).join(''));
+});
+
 test('loads format 0 running status and preserves durations', () => {
   const parsed = lib().readMidi(midi([pianoTrack]));
   assert.equal(parsed.ppq, 96);

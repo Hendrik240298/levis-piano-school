@@ -60,7 +60,7 @@ Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` o
 | **Einklappen** | Blendet Titelzeile und Bedienfeld aus, damit Noten und Klaviatur den ganzen Bildschirm nutzen. Der Zustand bleibt gespeichert. |
 | **Teiler ziehen** | Verschiebt die Aufteilung zwischen Notenblatt und Klaviatur; Doppeltipp auf den Teiler stellt die Mitte wieder her. Die Klaviatur behält dabei Klavier-Proportionen. |
 | **Noten- und Klaviersymbol** | Blenden den jeweiligen Bereich aus oder wieder ein. Ein Bereich bleibt immer sichtbar. Die Wahl bleibt gespeichert und die Schalter bleiben auch bei eingeklapptem Bedienfeld erreichbar. |
-| **123 Fingersatz** | Zeigt pro Stück einmal berechnete Fingersatz-Ziffern über dem Violin- und unter dem Basssystem und zugleich auf der jeweils markierten Zieltaste der Klaviatur, auch bei eingeklapptem Bedienfeld und in beiden Notenansichten. Voraussetzung sind eindeutig benannte Handspuren im MIDI; unklare Stellen bleiben leer. Eine Ziffer lässt sich antippen und ändern (1–5 oder zurück zum Vorschlag); eigene Ziffern sind unterstrichen und pro Konto gespeichert. Zum freien Spielen den Schalter einfach abstellen. |
+| **123 Fingersatz** | Zeigt Fingersatz-Ziffern über dem Violin- und unter dem Basssystem und zugleich auf der jeweils markierten Zieltaste der Klaviatur, auch bei eingeklapptem Bedienfeld und in beiden Notenansichten. Voraussetzung sind eindeutig benannte Handspuren im MIDI; unklare Stellen bleiben leer. Eine eigene Ziffer (1–5) wird zum Anker: vorherige Noten bleiben unverändert, die folgenden Vorschläge derselben Hand und Phrase werden neu berechnet. Weitere eigene Ziffern bleiben feste Anker; **Vorschlag** entfernt einen Anker wieder. Nur selbst gewählte Ziffern sind unterstrichen und werden pro Konto gespeichert. Zum freien Spielen den Schalter einfach abstellen. |
 | **⇅ Tauschen** | Legt die Klaviatur über oder unter das Notenblatt. |
 | **Zweifinger-Zoom** | Vergrößert oder verkleinert die Noten im Notenfeld; Doppeltipp aufs Notenblatt stellt die automatische Größe wieder her. |
 | **Taktregler / Taktfeld** | Springt direkt zu einem Takt; daneben stehen Fortschritt beziehungsweise Zeit, und **Von vorn** springt zum Anfang beziehungsweise Loop-Anfang. |
@@ -99,6 +99,7 @@ Die Quelle liegt in `src/`:
 | `src/index.html` | HTML-Vorlage und Texte |
 | `src/styles.css` | Styling und responsive Ansichten |
 | `src/core.js` | MIDI-Parser, Notendauern, Tempo, Warte-/Tempo-Logik, Legato, MIDI-Diagnose |
+| `src/fingering.js` | Fingersatz-Regeln und Anker-Neuberechnung, gemeinsam für Server und Browser |
 | `src/score.js` | Notensystem, Takt- und Zeilenlayout, Klaviatur |
 | `src/audio.js` | Lokale MIDI-Referenzwiedergabe mit Web Audio |
 | `src/ui.js` | Browser-Steuerung, Touch/Scrollen, Web MIDI, Import, Diagnose |

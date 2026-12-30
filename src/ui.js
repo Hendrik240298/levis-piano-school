@@ -980,8 +980,11 @@
     const button = $('fingering'), status = $('fingering-status');
     const unavailable = 'Persönlicher Fingersatz ist nicht verfügbar.';
     const showStatus = message => { text(status, message); status.hidden = false; };
-    const resolveFingering = value => {
-      const chars = value.digits ? [...value.digits] : null;
+    const resolveFingering = (value, currentScore) => {
+      const overrides = value.overrides ?? {};
+      const resolved = value.digits && Object.keys(overrides).length
+        ? Fingerer.suggestFingers(currentScore, overrides) ?? value.digits : value.digits;
+      const chars = resolved ? [...resolved] : null;
       const custom = new Set();
       if (chars) for (const [key, finger] of Object.entries(value.overrides ?? {})) {
         const index = Number(key);
@@ -1032,7 +1035,7 @@
         }
         if (request !== fingeringRequest) return;
         const { digits, reason } = opened.fingering;
-        if (digits) { const resolved = resolveFingering(opened.fingering); show(resolved.digits, resolved.custom); }
+        if (digits) { const resolved = resolveFingering(opened.fingering, opened.score); show(resolved.digits, resolved.custom); }
         else showStatus(reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
           : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
       } catch {
@@ -1087,14 +1090,16 @@
         if (confirmed === null) delete opened.fingering.overrides[index];
         else opened.fingering.overrides[index] = confirmed;
         if (record !== opened || !fingeringDigits) return;
-        const resolved = resolveFingering(opened.fingering);
+        const resolved = resolveFingering(opened.fingering, opened.score);
         show(resolved.digits, resolved.custom);
       }
       if (message && record === opened && fingeringDigits && choice.request === fingeringRequest) showStatus(message);
     }
     function openFingerPicker(box, index) {
       closeFingerPicker();
-      const base = record?.fingering?.digits ?? '';
+      const overrides = { ...record?.fingering?.overrides };
+      delete overrides[index];
+      const base = record ? Fingerer.suggestFingers(record.score, overrides) ?? '' : '';
       const pending = fingerWrites.get(record.id)?.notes.get(index)?.latest;
       const selected = pending ? (pending.finger === null ? base[index] : String(pending.finger)) : fingeringDigits[index];
       const picker = document.createElement('div');

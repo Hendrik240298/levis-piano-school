@@ -26,13 +26,14 @@ test('embeds the notation font notices and complete runtime code', () => {
   assert.match(html, /Music symbol outlines from Bravura 1\.392/);
   assert.match(html, /SIL OPEN FONT LICENSE Version 1\.1/);
   assert.match(html, /<script id="piano-core">[\s\S]*function readMidi\(/);
+  assert.match(html, /<script id="piano-fingering">[\s\S]*const Fingerer = /);
   assert.match(html, /<script>[\s\S]*const GLYPHS = \{/);
   assert.match(html, /const Engraver = /);
   assert.match(html, /<div id="keyboard" class="keyboard"/);
 });
 
 test('leaves no build markers or local paths in the artifact', () => {
-  for (const marker of ['/* STYLES */', '/* CORE */', '/* GLYPHS */', '/* SCORE */', '/* UI */', '/* APP */', '<!-- APP VERSION -->', '<!-- BRAVURA LICENSE -->']) {
+  for (const marker of ['/* STYLES */', '/* CORE */', '/* FINGERING */', '/* GLYPHS */', '/* SCORE */', '/* UI */', '/* APP */', '<!-- APP VERSION -->', '<!-- BRAVURA LICENSE -->']) {
     assert.equal(html.includes(marker), false, marker);
   }
   assert.doesNotMatch(html, /["'(](?:\/home\/|\/Users\/|\/opt\/|[A-Za-z]:\\)/i);

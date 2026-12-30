@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0 – 2026-12-30
+
+- **Fingersatz mit Ankern:** Eine selbst gewählte Ziffer wird jetzt zum Ausgangspunkt für die folgenden Vorschläge derselben Hand und Phrase. Frühere Noten bleiben unverändert; spätere eigene Ziffern bleiben weitere feste Anker. Beim Zurückkehren zum Vorschlag wird die betroffene Folge wieder automatisch berechnet.
+- Nur die tatsächlich gewählten Ziffern werden als persönliche Korrekturen gespeichert und unterstrichen. Neu berechnete Folgeziffern bleiben automatische Vorschläge. Der gemeinsame Fingersatz-Cache und das Speicherformat `data/fingers.json` bleiben kompatibel.
+- Server und Browser verwenden dieselbe Fingersatz-Logik aus `src/fingering.js`; die bisherige Reihenfolge von Korrekturen und der Schutz vor verspäteten Antworten bleiben bestehen.
+
 ## 1.8.0 – 2026-12-30
 
 - Docker Compose ist jetzt der klare Schwerpunkt von README, Betriebsanleitung und Release. Die einzelne HTML-Datei bleibt als Offline-Download verfügbar. CI prüft die gehostete Einrichtung und einen Neustart ohne erneute Einrichtung im schreibgeschützten Container.

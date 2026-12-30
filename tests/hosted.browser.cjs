@@ -774,6 +774,16 @@ test('hosted keys-only view can toggle cue fingering with the score hidden', asy
   assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
 });
 
+function handSequenceMidi(right, left) {
+  const track = (name, pitches) => {
+    const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name),
+      ...pitches.flatMap(pitch => [0, 0x90, pitch, 80, 96, 0x80, pitch, 0]), 0, 0xff, 0x2f, 0]);
+    return Buffer.concat([Buffer.from([77, 84, 114, 107, 0, 0, 0, body.length]), body]);
+  };
+  return Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96]),
+    track('Right Hand', right), track('Left Hand', left)]);
+}
+
 function handsMidi(right = 60, left = 48) {
   const track = (name, first, next) => {
     const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name), 0, 0x90, first, 80,
@@ -809,7 +819,7 @@ test('conflicting hand digits stay in the score and leave the shared cue key unn
   assert.equal(await digit.textContent(), '');
 });
 
-async function realFingering(t, withOverlay = true) {
+async function realFingering(t, withOverlay = true, bytes = handsMidi()) {
   const { createServer } = await import('../server/server.mjs');
   const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-fingering-'));
   const local = createServer({ dataDir, allowSetup: true });
@@ -823,7 +833,7 @@ async function realFingering(t, withOverlay = true) {
   const credentials = { username: 'Probe', key: randomUUID() };
   assert.equal((await page.request.post(`${base}api/setup`, { data: credentials })).status(), 200);
   const a = await page.request.post(`${base}api/music`, { multipart: {
-    file: { name: 'Probe A.mid', mimeType: 'audio/midi', buffer: handsMidi() },
+    file: { name: 'Probe A.mid', mimeType: 'audio/midi', buffer: bytes },
   } });
   assert.equal(a.status(), 200);
   const b = await page.request.post(`${base}api/music`, { multipart: {
@@ -963,6 +973,54 @@ test('newest choice wins for one note across catalogue reopen without blocking a
   assert.deepEqual(committed, [3, 4, 5]);
   await firstDigit.filter({ hasText: '5' }).waitFor();
   assert.match(await firstDigit.getAttribute('class'), /is-custom/);
+});
+
+test('a finger override re-anchors later suggestions without saving propagated digits', async t => {
+  const bytes = handSequenceMidi([64, 62, 60, 59, 57, 55, 53, 52, 50], [48, 50, 52, 53, 55, 57, 59, 60, 62]);
+  const { page, scoreDigits, choose, nextSave, overrides } = await realFingering(t, true, bytes);
+  const indexes = [1, 3, 5, 7, 9, 10, 12, 14, 16];
+  const visible = () => Promise.all(indexes.map(async index => scoreDigits.and(page.locator(`[data-note="${index}"]`)).textContent()));
+  assert.deepEqual(await visible(), [...'543214321']);
+  const saved = nextSave(2);
+  await choose(2, 3);
+  await saved;
+  await page.locator('#score .fingering-number.is-custom[data-note="3"]').waitFor();
+  await scoreDigits.and(page.locator('[data-note="5"]')).filter({ hasText: '1' }).waitFor();
+  assert.deepEqual(await visible(), [...'521321321']);
+  assert.deepEqual(await overrides(), { 3: 2 });
+  assert.deepEqual(await page.locator('#score .fingering-number.is-custom').evaluateAll(nodes => nodes.map(node => node.dataset.note)), ['3']);
+});
+
+test('later anchors preserve prefixes and reverting restores derived suggestions', async t => {
+  const bytes = handSequenceMidi([64, 62, 60, 59, 57, 55, 53, 52, 50], [48, 50, 52, 53, 55, 57, 59, 60, 62]);
+  const { page, scoreDigits, choose, nextSave, overrides } = await realFingering(t, true, bytes);
+  const indexes = [1, 3, 5, 7, 9, 10, 12, 14, 16];
+  const visible = () => Promise.all(indexes.map(async index => scoreDigits.and(page.locator(`[data-note="${index}"]`)).textContent()));
+  let saved = nextSave(2);
+  await choose(2, 3);
+  await saved;
+  await scoreDigits.and(page.locator('[data-note="5"]')).filter({ hasText: '1' }).waitFor();
+  saved = nextSave(4);
+  await choose(4, 10);
+  await saved;
+  await scoreDigits.and(page.locator('[data-note="12"]')).filter({ hasText: '3' }).waitFor();
+  assert.deepEqual(await visible(), [...'521324321']);
+  assert.deepEqual(await overrides(), { 3: 2, 10: 4 });
+  await scoreDigits.and(page.locator('[data-note="10"]')).click();
+  const picker = page.getByRole('dialog', { name: 'Fingersatz für diese Note' });
+  saved = nextSave(null);
+  await picker.getByRole('button', { name: 'Vorschlag (1)', exact: true }).click();
+  await saved;
+  await scoreDigits.and(page.locator('[data-note="10"]')).filter({ hasText: '1' }).waitFor();
+  assert.deepEqual(await visible(), [...'521321321']);
+  assert.deepEqual(await overrides(), { 3: 2 });
+  await scoreDigits.and(page.locator('[data-note="3"]')).click();
+  saved = nextSave(null);
+  await picker.getByRole('button', { name: 'Vorschlag (4)', exact: true }).click();
+  await saved;
+  await scoreDigits.and(page.locator('[data-note="5"]')).filter({ hasText: '3' }).waitFor();
+  assert.deepEqual(await visible(), [...'543214321']);
+  assert.deepEqual(await overrides(), {});
 });
 
 test('a queued finger choice cannot be saved under a different account cookie', { timeout: 10000 }, async t => {
