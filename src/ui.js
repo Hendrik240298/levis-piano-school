@@ -45,6 +45,7 @@
   let waitTime = 0, waitRound = 0;
   let midiAccess = null, connecting = false;
   let lastKeys = '', lastCue = '';
+  let lastMidiSignal = '';
   const target = () => practice.steps[practice.position];
   const canMatch = () => !picking && !panning && !!target();
   const shown = bar => view === 'scroll' ? bar === viewBar : rowByBar[bar] === page;
@@ -489,6 +490,7 @@
       audio?.stop();
       $('audio-error').hidden = false;
       text($('audio-error'), `Anhören nicht möglich: ${error.message}`);
+      if (hosted) document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'audio', message: String(error.message).slice(0, 300) } }));
       if (drawn) paint();
     }
   });
@@ -685,8 +687,11 @@
       for (const event of events) if (target()) {
         const bar = target().bar + 1;
         const position = Math.round(atMs);
+        // What the app demanded at this instant; the evidence that lets a
+        // later review tell a player's wrong note from a matcher bug.
+        const expected = (event.data[0] & 0xf0) === 0x90 && event.data[2] > 0 ? target().pitches.slice() : null;
         result = practice.message(event.data, event.source, pace === 'free' || remaining === 0);
-        matched?.set(event, { bar, result, position });
+        matched?.set(event, { bar, result, position, expected });
         if (result === 'early') {
           // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.
           buffered = buffered || remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
@@ -695,7 +700,7 @@
       }
     }
     if (matched) {
-      const observed = { bar: cursorBar() + 1, result: null, position: mode === 'tempo' && running ? Math.round(atMs) : null };
+      const observed = { bar: cursorBar() + 1, result: null, position: mode === 'tempo' && running ? Math.round(atMs) : null, expected: null };
       const logged = events.map(event => ({ data: event.data, ...(matched.get(event) || observed) }));
       document.dispatchEvent(new CustomEvent('piano:midi-practice', { detail: { now, logged, state: snapshot() } }));
     }
@@ -1022,6 +1027,10 @@
     window.addEventListener('pointerdown', e => {
       if (fingerPicker && !fingerPicker.contains(e.target)) closeFingerPicker();
     }, true);
+    document.addEventListener('piano:midi-info', ({ detail }) => {
+      detail.ports = [...ports.values()].map(port => (port.name || 'Unbenannt').slice(0, 64));
+      detail.choice = midiChoice;
+    });
     document.addEventListener('piano:open-score', ({ detail }) => {
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
@@ -1098,6 +1107,14 @@
     if (chosen) midiState('connected', `${chosen.name || 'Keyboard'} verbunden`);
     else if (list.length === 1) midiState('connected', `${list[0].name || 'Keyboard'} verbunden`);
     else midiState('connected', `${list.length} MIDI-Eingänge verbunden`);
+    if (hosted) {
+      const signal = { ports: list.map(port => port.name || 'Unbenannt'), choice: midiChoice };
+      const encoded = JSON.stringify(signal);
+      if (encoded !== lastMidiSignal) {
+        lastMidiSignal = encoded;
+        document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'midi-state', detail: signal } }));
+      }
+    }
   }
   function syncInputs() {
     const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));

@@ -15,7 +15,7 @@ const MAX_ACCOUNT_BYTES = 16 * 1024 * 1024;
 const MAX_ACCOUNT_TAKES = 2048;
 const RESERVED_DISK_BYTES = 32 * 1024 * 1024;
 const IDLE_GAP_MS = 30_000;
-const EVENT_FIELDS = ['elapsedMs', 'status', 'data1', 'data2', 'bar', 'result', 'scoreMs'];
+const EVENT_FIELDS = ['elapsedMs', 'status', 'data1', 'data2', 'bar', 'result', 'scoreMs', 'expected'];
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const UUID_PATTERN = new RegExp(`^${UUID}$`, 'i');
 const TAKE_FILE = new RegExp(`^(${UUID})\\.json$`);
@@ -43,12 +43,15 @@ function validEvents(events) {
   if (!Array.isArray(events)) return false;
   let previous = 0;
   return events.every(event => {
-    if (!Array.isArray(event) || event.length !== EVENT_FIELDS.length) return false;
+    if (!Array.isArray(event) || (event.length !== 7 && event.length !== EVENT_FIELDS.length)) return false;
     const [elapsedMs, status, data1, data2, bar, result, scoreMs] = event;
+    const expected = event[7];
     if (!duration(elapsedMs) || elapsedMs < previous || !integer(status, 0x80, 0xbf)
       || !integer(data1, 0, 127) || !integer(data2, 0, 127) || !barNumber(bar)
       || ![null, 'wrong', 'early', 'advance', 'done', 'waiting'].includes(result)
-      || !(scoreMs === null || duration(scoreMs))) return false;
+      || !(scoreMs === null || duration(scoreMs))
+      || !(expected === undefined || expected === null || (typeof expected === 'string'
+        && expected.length <= 64 && /^\d{1,3}(,\d{1,3}){0,15}$/.test(expected)))) return false;
     const command = status & 0xf0;
     if (command !== 0x80 && command !== 0x90 && !(command === 0xb0 && [64, 120, 123].includes(data1))) return false;
     previous = elapsedMs;
@@ -61,11 +64,26 @@ function validIdentity(take) {
     && integer(take.seq, 0, 0xffffffff) && validState(take.state);
 }
 
+// App version and MIDI device names at take start; purely informational context
+// so later analysis can correlate anomalies with a release or a device.
+function normalizeContext(context) {
+  if (context === undefined) return undefined;
+  if (!isObject(context) || Object.keys(context).length > 2) throw invalid();
+  if (context.version !== undefined && (typeof context.version !== 'string'
+    || context.version.length > 16 || !/^[\x20-\x7e]+$/.test(context.version))) throw invalid();
+  if (context.midi !== undefined && (!Array.isArray(context.midi) || context.midi.length > 8
+    || !context.midi.every(name => typeof name === 'string' && name.length <= 64))) throw invalid();
+  return { version: context.version ?? '', midi: context.midi ?? [] };
+}
+
 function validateBatch(input) {
-  if (!fieldsMatch(input, TAKE_FIELDS) || !validIdentity(input) || input.startedAt > Date.now() + MAX_FUTURE_MS
-    || !Array.isArray(input.events) || input.events.length > MAX_BATCH_EVENTS || !validEvents(input.events)) throw invalid();
+  const context = normalizeContext(input?.context);
+  const core = input && isObject(input) ? Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'context')) : input;
+  if (!fieldsMatch(core, TAKE_FIELDS) || !validIdentity(core) || core.startedAt > Date.now() + MAX_FUTURE_MS
+    || !Array.isArray(core.events) || core.events.length > MAX_BATCH_EVENTS || !validEvents(core.events)) throw invalid();
   // Use one field order so exact retries are also insensitive to JSON key order.
-  return { ...input, state: Object.fromEntries(STATE_FIELDS.map(field => [field, input.state[field]])) };
+  const batch = { ...core, state: Object.fromEntries(STATE_FIELDS.map(field => [field, core.state[field]])) };
+  return context === undefined ? batch : { ...batch, context };
 }
 
 async function directoryInfo(directory) {
@@ -198,7 +216,10 @@ export function createPractice(dataDir) {
     if (!isObject(take) || !validIdentity(take) || `${take.id.toLowerCase()}.json` !== entry.name
       || typeof take.title !== 'string' || take.title.length > 80 || !Number.isFinite(take.firstSaved)
       || !Number.isFinite(take.lastSaved) || !validEvents(take.events)
-      || !integer(take.lastBatchStart, 0, take.events.length)) throw new Error('Invalid stored practice take.');
+      || !integer(take.lastBatchStart, 0, take.events.length)
+      || (take.context !== undefined && !(isObject(take.context) && typeof take.context.version === 'string'
+        && take.context.version.length <= 16 && Array.isArray(take.context.midi) && take.context.midi.length <= 8
+        && take.context.midi.every(name => typeof name === 'string' && name.length <= 64)))) throw new Error('Invalid stored practice take.');
     return take;
   }
 
@@ -323,10 +344,10 @@ export function createPractice(dataDir) {
       // Encode one take at a time; don't retain the full account as arrays of
       // tuples or begin an attachment before all reads have succeeded.
       for (const entry of (await inventory(directory)).files) {
-        const { id, pieceId, title, startedAt, state, events, firstSaved } = await readTake(directory, entry);
-        takes.push({ id, startedAt, firstSaved, json: JSON.stringify({ id, pieceId, title, startedAt, state, events }) });
+        const { id, pieceId, title, startedAt, state, events, firstSaved, context } = await readTake(directory, entry);
+        takes.push({ id, startedAt, firstSaved, json: JSON.stringify({ id, pieceId, title, startedAt, state, events, context }) });
       }
-      const metadata = JSON.stringify({ version: 1, eventFields: EVENT_FIELDS, idleGapMs: IDLE_GAP_MS });
+      const metadata = JSON.stringify({ version: 2, eventFields: EVENT_FIELDS, idleGapMs: IDLE_GAP_MS });
       return `${metadata.slice(0, -1)},"takes":[${takes.sort(newestFirst).map(take => take.json).join(',')}]}`;
     });
   }

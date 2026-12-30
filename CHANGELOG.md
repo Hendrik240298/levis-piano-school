@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 – 2026-12-30
+
+- **Übungsprotokoll mit Erwartungshorizont:** Jeder Anschlag im Wartemodus protokolliert jetzt zusätzlich, **welche Töne die App an dieser Stelle erwartet hat**. Damit lässt sich später belegen, ob ein „falsch“ am Spieler oder an der App lag. Jeder Durchlauf nennt zudem App-Version und verbundene MIDI-Eingänge (`context`); der JSON-Export trägt jetzt Version 2 mit erweitertem Feldschema.
+- **Diagnose-Log:** Seitenfehler, abgefangene Versprechens-Fehler, MIDI-Anschlusswechsel (Eingangsliste und Auswahl) und Tonwiedergabe-Fehler landen gesammelt unter `data/diagnostics/<Konto>.jsonl` — bewusst begrenzt auf 2 MiB pro Konto (älteste Einträge werden zuerst gekürzt), privat je Konto und per `GET /api/diagnostics` einsehbar. Diagnose darf das Üben nie blockieren: Schreibfehler bleiben stumm.
+- Zusammen mit den persönlichen Fingersatz-Korrekturen und dem Feedback ergibt das eine belastbare Grundlage, um Regeln und Übeverhalten gezielt — statt blind — zu verbessern.
+
 ## 1.6.0 – 2026-12-30
 
 - **Eigene Fingersatzziffern:** Jede Ziffer im Notenbild ist antippbar — wähle 1–5 oder kehre zum automatischen Vorschlag zurück. Eigene Ziffern sind unterstrichen, gelten pro Stück und Konto und überleben Neustart und Neuladen. Der gespeicherte Vorschlag selbst bleibt unverändert; mit dem Löschen des Stücks verschwinden auch seine Korrekturen (`data/fingers.json`).

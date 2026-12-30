@@ -422,6 +422,11 @@ test('real loopback server saves only the successfully opened score to recents',
   assert.equal(download.suggestedFilename(), 'practice-journal.json');
   const journal = JSON.parse(await readFile(await download.path(), 'utf8'));
   assert.equal(journal.takes.length, 2);
+  assert.deepEqual(journal.takes.flatMap(take => take.events).filter(event => (event[1] & 0xf0) === 0x90).map(event => event[7]),
+    // The resumed take expects 67 where the fixture strikes 65: played ≠ expected, now provable.
+     ['67', '65', '67'], 'wait mode journals what the app expected at each attack');
+  assert.ok(journal.takes.every(take => take.context?.version === buildVersion));
+  assert.ok(journal.takes.some(take => take.context?.midi?.includes('Testpiano')));
   assert.deepEqual(journal.takes.flatMap(take => take.events).filter(event => event[1] === 0x90).map(event => event[2]).sort(), [65, 65, 67]);
 });
 
@@ -442,6 +447,7 @@ test('hosted takes capture real MIDI once and resume the chosen passage and sett
   await fakeKeyboard(page);
   const id = 'fixture-midi';
   const written = [];
+  const diagnostics = [];
   await catalogue(page, [piece(id, 'Eigenes Stück')]);
   await page.route(`**/api/music/${id}/file`, route => midiFile(route, midi(65)));
   await page.route('**/api/practice/resume', route => json(route, { items: written.length ? [{ pieceId: id, title: 'Eigenes Stück', state: written.at(-1).state }] : [] }));
@@ -449,10 +455,18 @@ test('hosted takes capture real MIDI once and resume the chosen passage and sett
     written.push(route.request().postDataJSON());
     return json(route, { ok: true });
   });
+  await page.route('**/api/diagnostics', route => {
+    diagnostics.push(...(route.request().postDataJSON().events ?? []));
+    return json(route, { ok: true });
+  });
   await page.goto(origin);
   await tileButton(page, 'Eigenes Stück').click();
   await page.getByRole('button', { name: 'MIDI verbinden' }).click();
   await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  // The browser batches diagnostics; the port inventory arrives with the next flush.
+  await page.waitForResponse(response => response.url().endsWith('/api/diagnostics') && response.request().method() === 'POST', { timeout: 9000 });
+  assert.ok(diagnostics.some(event => event.type === 'midi-state' && event.detail.includes('Testpiano')),
+    'the port inventory reaches the diagnostics log');
   await page.getByRole('button', { name: 'Tempo', exact: true }).click();
   await page.getByRole('button', { name: '50 %', exact: true }).click();
   await page.getByRole('button', { name: 'Rechts', exact: true }).click();
@@ -468,6 +482,10 @@ test('hosted takes capture real MIDI once and resume the chosen passage and sett
   await back(page).click();
   await page.getByRole('button', { name: /Weiterüben.*Eigenes Stück/ }).waitFor();
   assert.deepEqual(written.flatMap(batch => batch.events).map(event => event.slice(1, 4)), [[0x92, 65, 81], [0x82, 65, 0], [0xb2, 64, 127]]);
+  assert.deepEqual(written.flatMap(batch => batch.events).map(event => [event.length, event[7]]),
+    [[8, null], [8, null], [8, null]], 'tempo mode records no expectation, but the tuple carries the field');
+  assert.deepEqual(written.at(-1).context, { version: buildVersion, midi: [] },
+    'the take names the app version even when the keyboard connects after opening');
   assert.deepEqual(written.at(-1).state.loop, [2, 2]);
   assert.equal(written.at(-1).state.hand, 'right');
   assert.equal(written.at(-1).state.rate, 0.5);

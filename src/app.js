@@ -296,6 +296,7 @@
         .then(refreshRecent).catch(() => { /* History failure must not block practice. */ });
     } catch (cause) {
       if (request === selection) status.textContent = `„${item.name}“: ${cause.message}`;
+      diagnose('open-error', `${item.name}: ${cause.message}`);
     }
   }
 
@@ -345,7 +346,10 @@
     bytes[8] = (bytes[8] & 63) | 128;
     const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
     const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-    activeTake = { id, pieceId, startedAt: Date.now(), origin: performance.now(), seq: 0, events: [], pedal: new Map() };
+    const midiInfo = { ports: [], choice: 'all' };
+    document.dispatchEvent(new CustomEvent('piano:midi-info', { detail: midiInfo }));
+    const context = { version: gateVersion.textContent.trim(), midi: midiInfo.ports.slice(0, 8) };
+    activeTake = { id, pieceId, startedAt: Date.now(), context, origin: performance.now(), seq: 0, events: [], pedal: new Map() };
   }
 
   function journalWarning() {
@@ -374,8 +378,8 @@
       try {
         while (take.packet || take.dirty || take.events.length) {
           if (!take.packet) {
-            const { id, pieceId, startedAt, seq, state } = take;
-            take.packet = { id, pieceId, startedAt, seq, state, account: session.username, events: take.events.splice(0, BATCH_SIZE) };
+            const { id, pieceId, startedAt, context, seq, state } = take;
+            take.packet = { id, pieceId, startedAt, context, seq, state, account: session.username, events: take.events.splice(0, BATCH_SIZE) };
             take.dirty = false;
           }
           await api('practice', { method: 'POST', json: take.packet, keepalive: true, signal: AbortSignal.timeout(8000) });
@@ -406,14 +410,15 @@
     const take = activeTake;
     if (!take) return;
     let captured = false;
-    for (const { data: [status, a, b], bar, result, position } of logged) {
+    for (const { data: [status, a, b], bar, result, position, expected } of logged) {
       const kind = status & 0xf0;
       if (kind === 0xb0 && a === 64) {
         if (take.pedal.get(status) === b) continue;
         take.pedal.set(status, b);
       } else if (kind !== 0x80 && kind !== 0x90 && !(kind === 0xb0 && [120, 123].includes(a))) continue;
       const attack = kind === 0x90 && b > 0;
-      take.events.push([Math.max(0, Math.round(now - take.origin)), status, a, b, bar, attack ? result : null, position]);
+      take.events.push([Math.max(0, Math.round(now - take.origin)), status, a, b, bar, attack ? result : null, position,
+        attack && Array.isArray(expected) ? expected.join(',').slice(0, 64) : null]);
       captured = true;
     }
     if (captured) stageTake(take, state);
@@ -422,6 +427,40 @@
   function flushJournal() { return Promise.all([...pendingTakes].map(flushTake)); }
   document.addEventListener('visibilitychange', () => { if (document.hidden) void flushJournal(); });
   window.addEventListener('pagehide', flushJournal);
+
+  // ---- best-effort diagnostics -------------------------------------------
+
+  const diagnosticsQueue = [];
+  let diagnosticsBusy = false, diagnosticsTimer = 0;
+  function diagnose(type, message, detail) {
+    if (!session?.authed) return;
+    diagnosticsQueue.push({
+      type,
+      message: message === undefined ? undefined : String(message).slice(0, 300),
+      detail: detail === undefined ? undefined : JSON.stringify(detail).slice(0, 1000),
+    });
+    if (diagnosticsQueue.length >= 10) void flushDiagnostics();
+    else if (!diagnosticsTimer) diagnosticsTimer = setTimeout(flushDiagnostics, 4000);
+  }
+  async function flushDiagnostics() {
+    clearTimeout(diagnosticsTimer);
+    diagnosticsTimer = 0;
+    if (diagnosticsBusy || !diagnosticsQueue.length) return;
+    diagnosticsBusy = true;
+    const events = diagnosticsQueue.splice(0, 32);
+    try { await api('diagnostics', { method: 'POST', json: { events }, keepalive: events.length <= 4, signal: AbortSignal.timeout(8000) }); }
+    catch { /* Diagnostics must never disturb practice. */ }
+    finally {
+      diagnosticsBusy = false;
+      if (diagnosticsQueue.length) void flushDiagnostics();
+    }
+  }
+  window.addEventListener('pagehide', () => void flushDiagnostics());
+  window.addEventListener('error', ({ message, filename, lineno, colno }) =>
+    diagnose('error', `${message} @ ${(filename || '').split('/').at(-1)}:${lineno}:${colno}`));
+  window.addEventListener('unhandledrejection', ({ reason }) =>
+    diagnose('rejection', reason instanceof Error ? reason.message : String(reason ?? '').slice(0, 300)));
+  document.addEventListener('piano:diagnostic', ({ detail }) => diagnose(detail.type, detail.message, detail.detail));
 
   const quantity = new Intl.NumberFormat('de-DE');
   function totals({ notes, activeMs }) {

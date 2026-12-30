@@ -51,10 +51,11 @@ Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` o
 - **Katalog:** Angemeldete Nutzer laden über **Hochladen** MIDI-Dateien (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen die Dateien als Kacheln: Tipp auf eine MIDI-Kachel öffnet das Übepult, Tipp auf eine Audio-Kachel spielt sie direkt in der Kachel ab. Löschen dürfen Admins und die hochladende Person.
 - **Übepult (Server-Modus):** Öffnet sich aus dem Katalog und zeigt nur die Übeseite — ohne **MIDI öffnen** und ohne Katalog-Knöpfe; **← Katalog** führt zurück zur Startseite. Das Öffnen eines Stücks wird als „zuletzt gespielt" vermerkt.
 - **Weiterüben:** Der letzte bearbeitete Abschnitt lässt sich aus dem Katalog mit Position, Loop, Hand und Tempo weiterüben. Ein normales Öffnen der Stück-Kachel startet dagegen am Anfang. Die Wiedergabe startet nicht von selbst.
-- **Übestatistik:** Mit einem verbundenen MIDI-Keyboard protokolliert die App beim geöffneten Stück Anschläge, Loslassen und Sustain. Die Ansicht zeigt Anschläge und geschätzte Übezeit **pro Tag und pro Stück**. Übezeit ist die Summe der Abstände zwischen Anschlägen bis zu 30 Sekunden, keine offene Browserzeit; nur Referenz hören zählt nicht. Tage folgen der lokalen Zeitzone des Browsers.
+- **Übestatistik:** Mit einem verbundenen MIDI-Keyboard protokolliert die App beim geöffneten Stück Anschläge, Loslassen und Sustain — im Wartemodus zusätzlich die erwarteten Töne je Anschlag sowie App-Version und MIDI-Eingänge je Durchlauf. Die Ansicht zeigt Anschläge und geschätzte Übezeit **pro Tag und pro Stück**. Übezeit ist die Summe der Abstände zwischen Anschlägen bis zu 30 Sekunden, keine offene Browserzeit; nur Referenz hören zählt nicht. Tage folgen der lokalen Zeitzone des Browsers.
+- **Diagnose-Log:** Seitenfehler, MIDI-Anschlusswechsel und Tonwiedergabe-Fehler werden gesammelt und pro Konto unter `data/diagnostics/` gespeichert (begrenzt auf 2 MiB pro Konto, älteste Einträge zuerst). Einblick per `GET /api/diagnostics` für das eigene Konto. Diagnose-Schreibfehler stören das Üben nie.
 - **Übungsdaten exportieren:** JSON mit den eigenen MIDI-Ereignissen und ihren Zeit- und Taktbezügen, bei Bedarf zur eigenen Auswertung oder freiwilligen Weitergabe. Es findet kein automatischer KI-Aufruf statt. Wartemodus-Hinweise sind Beobachtungen, keine Genauigkeitswertung. Nicht bestätigte Schreibvorgänge probiert die Seite erneut; beim Schließen während einer Störung können die letzten ungespeicherten Ereignisse verloren gehen.
 - **Feedback:** Der Knopf **Feedback** auf der Katalogseite speichert jeden Eintrag mit Datum und Benutzername in `data/feedback.md`. Admins können die Datei unter **Verwaltung → Feedback ansehen** öffnen.
-- **Daten:** Alles liegt im Volume `data/`: `users.json` (Konten und Einladungen), `music.json`, `music/`, `plays.json`, `practice/`, `fingering/` (abgeleiteter Fingersatz-Cache), `fingers.json` (persönliche Fingersatz-Korrekturen), `feedback.md` und `session.key`. Bei einem Upgrade kann die alte `invites.json` als nicht mehr verwendete Datei erhalten bleiben. `data/` gehört nicht ins Git.
+- **Daten:** Alles liegt im Volume `data/`: `users.json` (Konten und Einladungen), `music.json`, `music/`, `plays.json`, `practice/`, `fingering/` (abgeleiteter Fingersatz-Cache), `fingers.json` (persönliche Fingersatz-Korrekturen), `diagnostics/` (begrenztes Fehler- und Anschluss-Log je Konto), `feedback.md` und `session.key`. Bei einem Upgrade kann die alte `invites.json` als nicht mehr verwendete Datei erhalten bleiben. `data/` gehört nicht ins Git.
 
 ### Mit Docker starten
 
@@ -115,6 +116,7 @@ Die Quelle liegt in `src/`:
 | `src/ui.js` | Browser-Steuerung, Touch/Scrollen, Web MIDI, Import, Diagnose |
 | `src/app.js` | Anmeldung, Katalog, Übungsprotokoll und Feedback im Server-Modus |
 | `src/assets/` | Bravura-Schriftquelle und Lizenz für die reproduzierbare Glyphen-Erzeugung |
+| `server/` | optionaler Host-Modus: Anmeldung, Katalog, Übungsprotokoll (`practice.mjs`), Fingersatz-Cache, Diagnose-Log (`diagnostics.mjs`) |
 | `scripts/build.mjs` | baut CSS, JS und Glyphen zu `dist/index.html` zusammen |
 | `tests/` | Node-Tests für Kernlogik und Build-Ausgabe |
 

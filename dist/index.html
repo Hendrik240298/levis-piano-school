@@ -70,7 +70,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.6.0</small>
+    <small class="hosted-version" id="hosted-version">v1.7.0</small>
   </div>
 </section>
 <main class="app">
@@ -148,7 +148,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
           <select id="midi-picker"></select>
         </details>
       </div>
-      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.6.0</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
+      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.7.0</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
@@ -1099,6 +1099,7 @@ globalThis.ReferenceAudio = (() => {
   let waitTime = 0, waitRound = 0;
   let midiAccess = null, connecting = false;
   let lastKeys = '', lastCue = '';
+  let lastMidiSignal = '';
   const target = () => practice.steps[practice.position];
   const canMatch = () => !picking && !panning && !!target();
   const shown = bar => view === 'scroll' ? bar === viewBar : rowByBar[bar] === page;
@@ -1543,6 +1544,7 @@ globalThis.ReferenceAudio = (() => {
       audio?.stop();
       $('audio-error').hidden = false;
       text($('audio-error'), `Anhören nicht möglich: ${error.message}`);
+      if (hosted) document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'audio', message: String(error.message).slice(0, 300) } }));
       if (drawn) paint();
     }
   });
@@ -1739,8 +1741,11 @@ globalThis.ReferenceAudio = (() => {
       for (const event of events) if (target()) {
         const bar = target().bar + 1;
         const position = Math.round(atMs);
+        // What the app demanded at this instant; the evidence that lets a
+        // later review tell a player's wrong note from a matcher bug.
+        const expected = (event.data[0] & 0xf0) === 0x90 && event.data[2] > 0 ? target().pitches.slice() : null;
         result = practice.message(event.data, event.source, pace === 'free' || remaining === 0);
-        matched?.set(event, { bar, result, position });
+        matched?.set(event, { bar, result, position, expected });
         if (result === 'early') {
           // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.
           buffered = buffered || remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
@@ -1749,7 +1754,7 @@ globalThis.ReferenceAudio = (() => {
       }
     }
     if (matched) {
-      const observed = { bar: cursorBar() + 1, result: null, position: mode === 'tempo' && running ? Math.round(atMs) : null };
+      const observed = { bar: cursorBar() + 1, result: null, position: mode === 'tempo' && running ? Math.round(atMs) : null, expected: null };
       const logged = events.map(event => ({ data: event.data, ...(matched.get(event) || observed) }));
       document.dispatchEvent(new CustomEvent('piano:midi-practice', { detail: { now, logged, state: snapshot() } }));
     }
@@ -2076,6 +2081,10 @@ globalThis.ReferenceAudio = (() => {
     window.addEventListener('pointerdown', e => {
       if (fingerPicker && !fingerPicker.contains(e.target)) closeFingerPicker();
     }, true);
+    document.addEventListener('piano:midi-info', ({ detail }) => {
+      detail.ports = [...ports.values()].map(port => (port.name || 'Unbenannt').slice(0, 64));
+      detail.choice = midiChoice;
+    });
     document.addEventListener('piano:open-score', ({ detail }) => {
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
@@ -2152,6 +2161,14 @@ globalThis.ReferenceAudio = (() => {
     if (chosen) midiState('connected', `${chosen.name || 'Keyboard'} verbunden`);
     else if (list.length === 1) midiState('connected', `${list[0].name || 'Keyboard'} verbunden`);
     else midiState('connected', `${list.length} MIDI-Eingänge verbunden`);
+    if (hosted) {
+      const signal = { ports: list.map(port => port.name || 'Unbenannt'), choice: midiChoice };
+      const encoded = JSON.stringify(signal);
+      if (encoded !== lastMidiSignal) {
+        lastMidiSignal = encoded;
+        document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'midi-state', detail: signal } }));
+      }
+    }
   }
   function syncInputs() {
     const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));
@@ -2688,6 +2705,7 @@ globalThis.ReferenceAudio = (() => {
         .then(refreshRecent).catch(() => { /* History failure must not block practice. */ });
     } catch (cause) {
       if (request === selection) status.textContent = `„${item.name}“: ${cause.message}`;
+      diagnose('open-error', `${item.name}: ${cause.message}`);
     }
   }
 
@@ -2737,7 +2755,10 @@ globalThis.ReferenceAudio = (() => {
     bytes[8] = (bytes[8] & 63) | 128;
     const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
     const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-    activeTake = { id, pieceId, startedAt: Date.now(), origin: performance.now(), seq: 0, events: [], pedal: new Map() };
+    const midiInfo = { ports: [], choice: 'all' };
+    document.dispatchEvent(new CustomEvent('piano:midi-info', { detail: midiInfo }));
+    const context = { version: gateVersion.textContent.trim(), midi: midiInfo.ports.slice(0, 8) };
+    activeTake = { id, pieceId, startedAt: Date.now(), context, origin: performance.now(), seq: 0, events: [], pedal: new Map() };
   }
 
   function journalWarning() {
@@ -2766,8 +2787,8 @@ globalThis.ReferenceAudio = (() => {
       try {
         while (take.packet || take.dirty || take.events.length) {
           if (!take.packet) {
-            const { id, pieceId, startedAt, seq, state } = take;
-            take.packet = { id, pieceId, startedAt, seq, state, account: session.username, events: take.events.splice(0, BATCH_SIZE) };
+            const { id, pieceId, startedAt, context, seq, state } = take;
+            take.packet = { id, pieceId, startedAt, context, seq, state, account: session.username, events: take.events.splice(0, BATCH_SIZE) };
             take.dirty = false;
           }
           await api('practice', { method: 'POST', json: take.packet, keepalive: true, signal: AbortSignal.timeout(8000) });
@@ -2798,14 +2819,15 @@ globalThis.ReferenceAudio = (() => {
     const take = activeTake;
     if (!take) return;
     let captured = false;
-    for (const { data: [status, a, b], bar, result, position } of logged) {
+    for (const { data: [status, a, b], bar, result, position, expected } of logged) {
       const kind = status & 0xf0;
       if (kind === 0xb0 && a === 64) {
         if (take.pedal.get(status) === b) continue;
         take.pedal.set(status, b);
       } else if (kind !== 0x80 && kind !== 0x90 && !(kind === 0xb0 && [120, 123].includes(a))) continue;
       const attack = kind === 0x90 && b > 0;
-      take.events.push([Math.max(0, Math.round(now - take.origin)), status, a, b, bar, attack ? result : null, position]);
+      take.events.push([Math.max(0, Math.round(now - take.origin)), status, a, b, bar, attack ? result : null, position,
+        attack && Array.isArray(expected) ? expected.join(',').slice(0, 64) : null]);
       captured = true;
     }
     if (captured) stageTake(take, state);
@@ -2814,6 +2836,40 @@ globalThis.ReferenceAudio = (() => {
   function flushJournal() { return Promise.all([...pendingTakes].map(flushTake)); }
   document.addEventListener('visibilitychange', () => { if (document.hidden) void flushJournal(); });
   window.addEventListener('pagehide', flushJournal);
+
+  // ---- best-effort diagnostics -------------------------------------------
+
+  const diagnosticsQueue = [];
+  let diagnosticsBusy = false, diagnosticsTimer = 0;
+  function diagnose(type, message, detail) {
+    if (!session?.authed) return;
+    diagnosticsQueue.push({
+      type,
+      message: message === undefined ? undefined : String(message).slice(0, 300),
+      detail: detail === undefined ? undefined : JSON.stringify(detail).slice(0, 1000),
+    });
+    if (diagnosticsQueue.length >= 10) void flushDiagnostics();
+    else if (!diagnosticsTimer) diagnosticsTimer = setTimeout(flushDiagnostics, 4000);
+  }
+  async function flushDiagnostics() {
+    clearTimeout(diagnosticsTimer);
+    diagnosticsTimer = 0;
+    if (diagnosticsBusy || !diagnosticsQueue.length) return;
+    diagnosticsBusy = true;
+    const events = diagnosticsQueue.splice(0, 32);
+    try { await api('diagnostics', { method: 'POST', json: { events }, keepalive: events.length <= 4, signal: AbortSignal.timeout(8000) }); }
+    catch { /* Diagnostics must never disturb practice. */ }
+    finally {
+      diagnosticsBusy = false;
+      if (diagnosticsQueue.length) void flushDiagnostics();
+    }
+  }
+  window.addEventListener('pagehide', () => void flushDiagnostics());
+  window.addEventListener('error', ({ message, filename, lineno, colno }) =>
+    diagnose('error', `${message} @ ${(filename || '').split('/').at(-1)}:${lineno}:${colno}`));
+  window.addEventListener('unhandledrejection', ({ reason }) =>
+    diagnose('rejection', reason instanceof Error ? reason.message : String(reason ?? '').slice(0, 300)));
+  document.addEventListener('piano:diagnostic', ({ detail }) => diagnose(detail.type, detail.message, detail.detail));
 
   const quantity = new Intl.NumberFormat('de-DE');
   function totals({ notes, activeMs }) {

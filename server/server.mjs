@@ -11,6 +11,7 @@ import { changeAccounts, createAccountStore, inspectAccounts, isHash, isObject, 
 import { AUDIO_LIMIT, compactPlays, createMedia, RequestError, validatePlays } from './media.mjs';
 import { parseMultipart } from './multipart.mjs';
 import { createPractice, PRACTICE_JSON_LIMIT } from './practice.mjs';
+import { createDiagnostics, DIAGNOSTIC_JSON_LIMIT } from './diagnostics.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SESSION_MS = 30 * 24 * 3600 * 1000;
@@ -133,6 +134,7 @@ export function createServer(options = {}) {
   const plays = new JsonStore(path.join(dataDir, 'plays.json'), [], validatePlays);
   const fingers = new JsonStore(path.join(dataDir, 'fingers.json'), {}, validateFingers);
   const practice = createPractice(dataDir);
+  const diagnostics = createDiagnostics(dataDir, options.diagnosticsCapBytes);
   const feedbackFile = path.join(dataDir, 'feedback.md');
   const secretFile = path.join(dataDir, 'session.key');
   const publicOrigin = explicitOrigin(options.publicOrigin ?? process.env.PUBLIC_ORIGIN);
@@ -157,6 +159,7 @@ export function createServer(options = {}) {
     await mkdir(musicDir, { recursive: true, mode: 0o700 });
     if ((await media.recover()).files && !initialized) throw new Error('Account state is missing for existing media.');
     await practice.initialize(initialized);
+    await diagnostics.initialize();
     const signingKey = await loadSecret(secretFile, initialized, allowSetup);
     if (upgrade.migrate) await accounts.update(draft => {
       for (const name of Object.keys(draft)) delete draft[name];
@@ -502,6 +505,19 @@ export function createServer(options = {}) {
         // an export is buffered for a slow or disconnected client.
         if (res.closed) practiceRequests--;
         else res.once('close', () => { practiceRequests--; });
+      }
+    }
+
+    if (step === 'diagnostics' && route.length === 2) {
+      if (method === 'POST') {
+        const { events } = await readJson(req, DIAGNOSTIC_JSON_LIMIT);
+        await diagnostics.record(user.id, events);
+        await authorize();
+        return sendJson(res, 200, {});
+      }
+      if (method === 'GET') {
+        await authorize();
+        return sendJson(res, 200, await diagnostics.read(user.id));
       }
     }
 

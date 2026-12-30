@@ -12,6 +12,7 @@ Das Ziel ist nicht Flowkey-Parität. Levi’s soll für die eigene MIDI-Biblioth
 - [x] **JSON-Export** der eigenen Ereignisse für persönliche Auswertung. Kein KI-Login, keine automatische Übertragung, keine Ausgabe aus fremden Konten.
 - [x] **Fingersatz-Vorschläge** aus dem MIDI: einmal pro Stück serverseitig berechnet, über einen kleinen Schalter ein- und ausblendbar — im Notenbild und auf der jeweils markierten Zieltaste. Nur bei eindeutig benannten Handspuren; Akkorde und unklare Stellen bleiben leer. Die Regeln sind bewusst simpel und lassen sich später nachjustieren, ohne das Speicherformat zu ändern.
 - [x] **Eigene Fingersatzziffern:** Vorschläge lassen sich pro Note antippen und ändern; eigene Ziffern sind unterstrichen und pro Konto gespeichert. Die gesammelten Korrekturen sind die Grundlage, um die automatischen Regeln später gezielt zu verbessern.
+- [x] **Beweislage für Verbesserungen:** Das Übungsprotokoll speichert je Anschlag die erwarteten Töne, App-Version und MIDI-Eingänge; ein begrenztes Diagnose-Log sammelt Seiten-, Anschluss- und Tonfehler je Konto. Zusammen mit Fingersatz-Korrekturen und Feedback kann eine Auswertung gezielt Fehler finden, statt zu raten.
 - [ ] Am tatsächlich eingesetzten iPad, USB-MIDI-Interface und Klavier prüfen: Vorschau, Loop-Grenze, zwei Aufnahmen desselben Stücks, Wiederaufnahme und Export. Getrennt von automatischen Tests und ohne Änderung der Netzkonfiguration.
 
 ## Als Nächstes, wenn es beim Üben hilft

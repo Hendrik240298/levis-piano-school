@@ -769,7 +769,7 @@ test('practice export retains exact evidence after restart and is private even f
     assert.match(response.headers.get('content-disposition'), /^attachment;.*\.json/);
     assert.match(response.headers.get('cache-control'), /no-store/);
     assert.deepEqual(await response.json(), {
-      version: 1, eventFields: ['elapsedMs', 'status', 'data1', 'data2', 'bar', 'result', 'scoreMs'], idleGapMs: 30000,
+      version: 2, eventFields: ['elapsedMs', 'status', 'data1', 'data2', 'bar', 'result', 'scoreMs', 'expected'], idleGapMs: 30000,
       takes: [{ id: take.id, pieceId: piece.id, title: piece.name, startedAt: take.startedAt, state: append.state, events: take.events.concat(append.events) }],
     });
     assert.equal((await getPractice(restarted, 'stats')).pieces[0].title, piece.name);
@@ -808,6 +808,10 @@ test('practice validation rejects sequence gaps, mismatched identities and inval
       { events: [[100, 0xf0, 60, 1, 2, null, null]] }, { events: [[100, 0x90, 128, 1, 2, null, null]] },
       { events: [[100, 0x90, 60, 1, 2, 'unknown', null]] }, { events: [[100, 0xb0, 7, 127, 2, null, null]] },
       { events: [on, [99, 0x81, 60, 1, 2, null, null]] }, { events: Array.from({ length: 2049 }, () => on) },
+      { events: [[100, 0x9a, 60, 90, 2, 'wrong', null, 'x']] }, { events: [[100, 0x9a, 60, 90, 2, 'wrong', null, 60]] },
+      { events: [[100, 0x9a, 60, 90, 2, 'wrong', null, '60,,64']] }, { events: [[100, 0x9a, 60, 90, 2, 'wrong', null, '6'.repeat(65)]] },
+      { context: 'no' }, { context: { version: 'v'.repeat(17) } },
+      { context: { midi: Array.from({ length: 9 }, () => 'Eingang') } }, { context: { midi: ['x'.repeat(65)] } },
     ]) {
       assert.equal((await postPractice(user, { ...take, ...patch })).status, 400, Object.keys(patch).join('/'));
     }
@@ -819,7 +823,55 @@ test('practice validation rejects sequence gaps, mismatched identities and inval
     assert.equal((await postPractice(user, { ...take, seq: 2 })).status, 409);
     assert.equal((await postPractice(user, { ...take, seq: 1, events: [[99, 0x81, 60, 1, 2, null, null]] })).status, 400);
     assert.deepEqual((await getPractice(user, 'export')).takes[0].events, [on]);
+    const detailed = practiceTake(piece.id, {
+      events: [[100, 0x9a, 60, 90, 2, 'wrong', 1250, '60,64']],
+      context: { version: 'v1.7.0', midi: ['Testpiano'] },
+    });
+    assert.equal((await postPractice(user, detailed)).status, 200);
+    const saved = (await getPractice(user, 'export')).takes.find(entry => entry.id === detailed.id);
+    assert.deepEqual(saved.events[0], [100, 0x9a, 60, 90, 2, 'wrong', 1250, '60,64']);
+    assert.deepEqual(saved.context, { version: 'v1.7.0', midi: ['Testpiano'] });
   } finally { await stop(); }
+});
+
+test('diagnostics are validated, capped, private per account and survive restarts', async () => {
+  let server = await startServer({ diagnosticsCapBytes: 2048 });
+  try {
+    const user = await setup(server.base);
+    assert.equal((await client(server.base).call('POST', '/api/diagnostics', { json: { events: [{ type: 'error', message: 'x' }] } })).status, 401);
+    for (const body of [
+      {}, { events: [] }, { events: 'x' }, { events: [{ type: 'unknown' }] },
+      { events: [{ type: 'error', message: 'x'.repeat(301) }] },
+      { events: [{ type: 'error', detail: 'x'.repeat(1001) }] },
+      { events: Array.from({ length: 33 }, () => ({ type: 'error' })) },
+    ]) {
+      assert.equal((await user.call('POST', '/api/diagnostics', { json: body })).status, 400, JSON.stringify(body).slice(0, 60));
+    }
+    const batch = type => ({ type, message: `m-${type}`, detail: '{"p":1}' });
+    assert.equal((await user.call('POST', '/api/diagnostics', { json: { events: [batch('error'), batch('midi-state')] } })).status, 200);
+    const own = await (await user.call('GET', '/api/diagnostics')).json();
+    assert.deepEqual(own.events.map(event => [event.type, event.message, event.detail]),
+      [['error', 'm-error', '{"p":1}'], ['midi-state', 'm-midi-state', '{"p":1}']]);
+    const other = await register(server.base, 'Zweitkonto', await invite(user));
+    assert.deepEqual((await (await other.call('GET', '/api/diagnostics')).json()).events, []);
+    // Fill past the 2 KiB cap: the oldest lines are dropped, the account stays bounded.
+    for (let round = 0; round < 6; round++) {
+      assert.equal((await user.call('POST', '/api/diagnostics', { json: { events: [
+        { type: 'error', message: `fill-${round}-${'y'.repeat(280)}` },
+        { type: 'error', message: `round-${round}-${'x'.repeat(280)}` },
+      ] } })).status, 200);
+    }
+    let trimmed = await (await user.call('GET', '/api/diagnostics')).json();
+    assert.ok(trimmed.events.length < 8, `expected trimming, got ${trimmed.events.length} events`);
+    assert.ok(trimmed.events.at(-1).message.startsWith('round-5'));
+    const cookie = user.cookie;
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir: server.dataDir, allowSetup: false, diagnosticsCapBytes: 2048 });
+    const after = client(server.base);
+    after.cookie = cookie;
+    const persisted = await (await after.call('GET', '/api/diagnostics')).json();
+    assert.ok(persisted.events.at(-1).message.startsWith('round-5'));
+  } finally { await server.stop(); }
 });
 
 test('a missing committed practice file fails closed without accepting a replacement take', async () => {
