@@ -10,7 +10,7 @@ Das Ziel ist nicht Flowkey-Parität. Levi’s soll für die eigene MIDI-Biblioth
 - [x] MIDI-Anschläge, Loslassen und Sustain beim Üben protokollieren. Gespiegelte Eingänge sollen nicht doppelt zählen; Abspielen der Referenz erzeugt keine Übungsereignisse.
 - [x] **Übestatistik pro Tag und pro Stück**: geschätzte aktive Übezeit und Anschläge. Der Wartemodus kann wiederholt auffällige Takte nennen, aber vergibt keine Note. Einzelne Durchläufe stehen nur im Export, nicht in der Statistikansicht.
 - [x] **JSON-Export** der eigenen Ereignisse für persönliche Auswertung. Kein KI-Login, keine automatische Übertragung, keine Ausgabe aus fremden Konten.
-- [x] **Fingersatz-Vorschläge** aus dem MIDI: einmal pro Stück serverseitig berechnet, über einen kleinen Schalter ein- und ausblendbar. Nur bei eindeutig benannten Handspuren; Akkorde und unklare Stellen bleiben leer. Die Regeln sind bewusst simpel und lassen sich später nachjustieren, ohne das Speicherformat zu ändern.
+- [x] **Fingersatz-Vorschläge** aus dem MIDI: einmal pro Stück serverseitig berechnet, über einen kleinen Schalter ein- und ausblendbar — im Notenbild und auf der jeweils markierten Zieltaste. Nur bei eindeutig benannten Handspuren; Akkorde und unklare Stellen bleiben leer. Die Regeln sind bewusst simpel und lassen sich später nachjustieren, ohne das Speicherformat zu ändern.
 - [ ] Am tatsächlich eingesetzten iPad, USB-MIDI-Interface und Klavier prüfen: Vorschau, Loop-Grenze, zwei Aufnahmen desselben Stücks, Wiederaufnahme und Export. Getrennt von automatischen Tests und ohne Änderung der Netzkonfiguration.
 
 ## Als Nächstes, wenn es beim Üben hilft

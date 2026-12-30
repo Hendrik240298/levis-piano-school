@@ -20,7 +20,7 @@
   const clockLabel = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
   const testKeys = new Map([['q', 48], ['w', 55], ['a', 60], ['s', 62], ['d', 64], ['f', 65], ['g', 67]]);
   const blackKeys = new Set([1, 3, 6, 8, 10]);
-  const ports = new Map(), testHeld = new Map(), keys = new Map();
+  const ports = new Map(), testHeld = new Map(), keys = new Map(), keyDigits = new Map();
   const midiNotes = new Piano.MidiNotes();
   let midiChoice = 'all';
   const elScore = $('score');
@@ -70,18 +70,23 @@
       low = Math.min(low, Math.floor(n.pitch / 12) * 12);
       high = Math.min(127, Math.max(high, Math.ceil(n.pitch / 12) * 12));
     }
-    let whites = '', sharps = '', labels = '', count = 0;
+    let whites = '', sharps = '', labels = '', fingers = '', count = 0;
     for (let p = low; p <= high; p++) {
-      if (blackKeys.has(p % 12)) sharps += `<rect data-pitch="${p}" class="piano-key piano-black" x="${count * 24 - 7}" y="0" width="14" height="50" rx="2"/>`;
-      else {
+      if (blackKeys.has(p % 12)) {
+        sharps += `<rect data-pitch="${p}" class="piano-key piano-black" x="${count * 24 - 7}" y="0" width="14" height="50" rx="2"/>`;
+        fingers += `<text class="piano-finger is-black" data-digit="${p}" x="${count * 24}" y="44" text-anchor="middle"></text>`;
+      } else {
         const x = count++ * 24;
         whites += `<rect data-pitch="${p}" class="piano-key piano-white" x="${x}" y="0" width="24" height="80" rx="2"/>`;
+        fingers += `<text class="piano-finger" data-digit="${p}" x="${x + 12}" y="60" text-anchor="middle"></text>`;
         if (p % 12 === 0) labels += `<text class="piano-label" x="${x + 12}" y="71" text-anchor="middle">${noteName(p)}</text>`;
       }
     }
-    $('keyboard').innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${count * 24} 80" preserveAspectRatio="none" role="img" aria-label="Klaviatur mit ${high - low + 1} Tasten">${whites}${sharps}${labels}</svg>`;
+    $('keyboard').innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${count * 24} 80" preserveAspectRatio="none" role="img" aria-label="Klaviatur mit ${high - low + 1} Tasten">${whites}${sharps}${labels}${fingers}</svg>`;
     keys.clear();
-    for (const key of $('keyboard').querySelectorAll('[data-pitch]')) keys.set(Number(key.dataset.pitch), key);
+    keyDigits.clear();
+    for (const key of $('keyboard').querySelectorAll('rect[data-pitch]')) keys.set(Number(key.dataset.pitch), key);
+    for (const digit of $('keyboard').querySelectorAll('text[data-digit]')) keyDigits.set(Number(digit.dataset.digit), digit);
     lastKeys = '';
     fitKeyboard();
   }
@@ -102,13 +107,21 @@
   function showKeys(notes) {
     const pitches = [...new Set(notes.map(note => note.pitch))].sort((a, b) => a - b);
     const down = new Set([...midiNotes.heldPitches(), ...testHeld.values()]);
-    const signature = `${pitches.join(',')}:${[...down].join(',')}`;
+    // The cue digit reaches the key via the timed index, whichever mode built the note.
+    const fingers = new Map();
+    if (fingeringDigits) for (const note of notes) {
+      const at = note.fingerIndex ?? note.index;
+      const digit = at == null ? null : fingeringDigits[at];
+      if (digit && /^[1-5]$/.test(digit) && !fingers.has(note.pitch)) fingers.set(note.pitch, digit);
+    }
+    const signature = `${pitches.join(',')}:${[...down].join(',')}:${[...fingers].flat().join('')}`;
     if (signature === lastKeys) return;
     lastKeys = signature;
     for (const [pitch, key] of keys) {
       key.classList.toggle('is-target', pitches.includes(pitch));
       key.classList.toggle('is-down', down.has(pitch));
     }
+    for (const [pitch, digit] of keyDigits) text(digit, fingers.get(pitch) ?? '');
     text($('key-names'), pitches.length ? pitches.map(noteName).join(' · ') : '—');
   }
 

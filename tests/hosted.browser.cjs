@@ -521,6 +521,9 @@ test('hosted fingering is opt-in, follows both score views and reuses the piece 
   await toggle.click();
   await numbers.first().waitFor();
   assert.deepEqual(await numbers.allTextContents(), ['2', '3']);
+  const keyDigits = page.locator('#keyboard text[data-digit]');
+  const visibleDigits = () => keyDigits.evaluateAll(nodes => nodes.filter(node => node.textContent).map(node => node.textContent));
+  assert.deepEqual(await visibleDigits(), ['2'], 'the cued target key carries its finger digit');
   await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
   assert.deepEqual(await numbers.allTextContents(), ['2']);
   await page.locator('#bar-number').fill('6');
@@ -528,6 +531,7 @@ test('hosted fingering is opt-in, follows both score views and reuses the piece 
   assert.deepEqual(await numbers.allTextContents(), ['3']);
   await toggle.click();
   assert.equal(await numbers.count(), 0);
+  assert.deepEqual(await visibleDigits(), []);
   await back(page).click();
   await tileButton(page, 'Eigenes Stück').click();
   await toggle.click();

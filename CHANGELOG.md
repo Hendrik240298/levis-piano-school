@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1 – 2026-12-30
+
+- Die Fingersatz-Ziffer steht jetzt auch **auf der jeweils markierten Zieltaste** der Klaviatur — unter demselben „123“-Schalter, im Warte- wie im Tempo-Modus. Sie erscheint nur auf der Taste, die gerade dran ist, und verschwindet mit dem Ausschalten der Vorschläge. Auf schwarzen Tasten in heller Schrift, ohne Überlappung mit Notennamen oder Nachbarflächen.
+
 ## 1.5.0 – 2026-12-30
 
 - **Fingersatz-Vorschläge** im Server-Modus: Der kleine „123“-Schalter in der Trennleiste blendet Fingersatz-Ziffern über dem Violin- und unter dem Basssystem ein. Der Server berechnet sie pro Stück einmalig aus dem MIDI und speichert das Ergebnis unter `data/fingering/`.

@@ -47,3 +47,4 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
 .practice-resume{margin:6px 0}.resume-action{width:fit-content;max-width:100%;padding:8px 12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .journal-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.journal-stats>p{grid-column:1/-1}.journal-stats h3{margin:0 0 7px;font:650 .76rem var(--mono);color:var(--green)}.journal-stats li{overflow-wrap:anywhere}.journal-total{display:block;color:var(--muted);font-size:.84rem}
 .fingering-toggle{font:650 .72rem var(--mono);letter-spacing:.015em}.fingering-number{fill:var(--green);font:700 15px var(--mono);pointer-events:none}
+.piano-finger{font:700 11px var(--mono);fill:#2c6340;pointer-events:none}.piano-finger.is-black{fill:#f2f4ea}

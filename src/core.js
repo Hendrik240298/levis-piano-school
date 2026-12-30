@@ -181,7 +181,7 @@ const Piano = (() => {
         const noteEnd = Math.max(tick + 1, grid(note.end));
         const same = event.notes.find(n => n.pitch === note.pitch && n.hand === hand);
         if (same) same.end = Math.max(same.end, noteEnd);
-        else event.notes.push({ pitch: note.pitch, hand, end: noteEnd });
+        else event.notes.push({ pitch: note.pitch, hand, end: noteEnd, fingerIndex: timed.length });
         const time = { pitch: note.pitch, hand, bar: bar.index, tick, rawEnd: note.end, index: timed.length,
           start: clock.toMs(note.start), end: clock.toMs(note.end), velocity: note.velocity };
         if (note.soundEnd > note.end) time.soundEnd = clock.toMs(note.soundEnd);

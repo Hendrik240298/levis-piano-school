@@ -31,6 +31,7 @@ test('fingering uses clearly named hands, looks ahead through scales and skips c
   const chord = [60, 64, 67].map(pitch => ({ track: 0, pitch, start: 1000, end: 1050 }));
   const names = new Map([[0, 'Right Hand'], [1, 'Linke Hand']]);
   const score = Piano.makeScore({ ppq: 96, notes: [...notes, ...chord], names });
+  assert.equal(score.events[0].notes[0].fingerIndex, 0, 'event notes carry their timed index for key digits');
   const digits = suggestFingers(score);
   for (const [hand, expected] of [['right', '12312345'], ['left', '54321321']]) {
     assert.equal(score.timed.slice(0, 16).map((n, i) => n.hand === hand ? digits[i] : '').join(''), expected);
