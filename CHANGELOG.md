@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0 – 2026-12-30
+
+- **Profil 1–3:** Übemodus, Tempo, Notenansicht, Fingersatz-Anzeige und Aufteilung des Übepults als persönliche Einstellungen speichern. Alle drei starten gleich. Änderungen überschreiben ein Profil erst mit **Profil speichern**.
+- Der Wechsel hält die Übestelle, Hand und Schleife fest und startet keine Wiedergabe. **Weiterüben** stellt seine gespeicherten Übungseinstellungen weiterhin wieder her.
+- Im Docker-Betrieb bleiben die Profile pro Konto gespeichert. In der Offline-Datei bleiben sie im Browser.
+
 ## 1.9.1 – 2026-12-30
 
 - **Fingersatz auch ohne automatischen Vorschlag:** Bei einer Einzelnote ohne Ziffer erscheint jetzt ein `+`. Die Note oder das `+` öffnet denselben Fingerdialog; die manuelle Wahl wird wie jeder andere Anker gespeichert und wirkt auf die folgenden Vorschläge. **Vorschlag** stellt wieder den leeren Ausgangszustand her.

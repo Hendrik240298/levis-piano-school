@@ -102,6 +102,81 @@ const pinch = (page, ratio) => page.evaluate(spread => {
   fire('pointerup', 2, cx + far, cy);
 }, ratio);
 
+test('numbered profiles apply defaults and save only on explicit overwrite', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  page.setDefaultTimeout(2500);
+  const slots = page.getByRole('group', { name: 'Profil', exact: true });
+  const slot = n => slots.getByRole('button', { name: `Profil ${n}`, exact: true });
+  const save = page.getByRole('button', { name: 'Profil speichern', exact: true });
+  const pressed = selector => page.locator(selector).getAttribute('aria-pressed');
+  assert.equal(await slot(1).getAttribute('aria-pressed'), 'true');
+  assert.equal(await save.isVisible(), false);
+  await slot(2).click();
+  assert.equal(await pressed('[data-mode="wait"]'), 'true');
+  assert.equal(await pressed('[data-view="scroll"]'), 'true');
+  await page.locator('[data-mode="tempo"]').click();
+  await page.locator('[data-rate="0.5"]').click();
+  await page.locator('[data-view="page"]').click();
+  await page.locator('#swap').click();
+  await page.locator('#toggle-keys').click();
+  await save.click();
+  await save.waitFor({ state: 'hidden' });
+  await page.locator('#toggle-keys').click();
+  await slot(3).click();
+  assert.equal(await pressed('[data-mode="wait"]'), 'true');
+  assert.equal(await pressed('[data-pace="free"]'), 'true');
+  assert.equal(await pressed('[data-view="scroll"]'), 'true');
+  assert.equal(await page.locator('#pane-keys').isVisible(), true);
+  await page.locator('[data-hand="left"]').click();
+  await page.locator('#bar-number').fill('4');
+  await page.locator('#bar-number').press('Enter');
+  await slot(2).click();
+  assert.equal(await pressed('[data-rate="0.5"]'), 'true');
+  assert.equal(await pressed('[data-view="page"]'), 'true');
+  assert.equal(await pressed('[data-hand="left"]'), 'true');
+  assert.equal(await page.locator('#bar-number').inputValue(), '4');
+  assert.equal(await page.locator('#play-label').textContent(), 'Start');
+  assert.equal(await page.locator('#pane-keys').isVisible(), false);
+  await page.reload();
+  await slot(2).click();
+  assert.equal(await pressed('[data-view="page"]'), 'true');
+  assert.equal(await page.locator('#pane-keys').isVisible(), false);
+  await page.locator('#collapse').click();
+  assert.equal(await slots.isVisible(), false);
+  const m = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+  assert.ok(m[0] <= m[1]);
+});
+
+test('standalone tabs cannot overwrite a different profile slot', async t => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const [first, second] = await Promise.all([context.newPage(), context.newPage()]);
+  const url = pathToFileURL(process.env.PIANO_TEST_HTML || path.resolve(__dirname, '../dist/index.html')).href;
+  await Promise.all([first.goto(url), second.goto(url)]);
+  await first.locator('[data-view="page"]').click();
+  await first.locator('#profile-save').click();
+  await second.getByRole('button', { name: 'Profil 2', exact: true }).click();
+  await second.locator('[data-mode="tempo"]').click();
+  await second.locator('#profile-save').click();
+  await second.reload();
+  await second.getByRole('button', { name: 'Profil 1', exact: true }).click();
+  assert.equal(await second.locator('[data-view="page"]').getAttribute('aria-pressed'), 'true');
+});
+
+test('upgrading keeps the existing pane layout, but untouched slots load factory settings', async t => {
+  const page = await open(t);
+  await page.locator('#swap').click();
+  await page.locator('#pane-grip').press('ArrowUp');
+  const split = await page.locator('#pane-grip').getAttribute('aria-valuenow');
+  assert.notEqual(split, '50');
+  await page.reload();
+  assert.equal(await page.locator('#pane-grip').getAttribute('aria-valuenow'), split);
+  assert.equal(await page.locator('.panes.keys-top').count(), 1);
+  await page.getByRole('button', { name: 'Profil 3', exact: true }).click();
+  assert.equal(await page.locator('#pane-grip').getAttribute('aria-valuenow'), '50');
+  assert.equal(await page.locator('.panes.keys-top').count(), 0);
+});
+
 test('the practice screen fits one page with piano-proportioned panes', async t => {
   const page = await open(t);
   const m = await metrics(page);

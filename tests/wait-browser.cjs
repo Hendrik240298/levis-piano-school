@@ -284,6 +284,30 @@ test('timed exact seek in a loop preserves the leading and trailing rests at the
   assert.equal(await count(page), '1 / 2');
 });
 
+test('switching Wait profiles preserves the remaining loop travel', async t => {
+  const page = await open(t, [[96, 60], [288, 65], [384, 67]]);
+  await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
+  await page.locator('[data-pace="timed"]').click();
+  await page.locator('#profile-save').click();
+  await page.getByRole('button', { name: 'Profil 1', exact: true }).click();
+  await loopTo(page, 1);
+  await down(page, 60);
+  await up(page, 60);
+  await page.clock.runFor(1040);
+  await down(page, 65);
+  await up(page, 65);
+  await page.clock.runFor(100);
+  await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
+  const tail = await scroll(page);
+  await down(page, 60);
+  await up(page, 60);
+  assert.equal(await count(page), '0 / 2', 'a note in the trailing rest is still early');
+  assert.ok(await scroll(page) >= tail);
+  await page.clock.runFor(1000);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 2');
+});
+
 test('a timed seek into the loop’s trailing rest reaches the next repetition', async t => {
   const page = await open(t, [[96, 60], [288, 65], [768, 67]]);
   await page.locator('[data-pace="timed"]').click();

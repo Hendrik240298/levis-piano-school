@@ -25,20 +25,22 @@
   let midiChoice = 'all';
   const elScore = $('score');
   const hosted = document.documentElement.dataset.hosted === '1';
+  const defaultProfile = PracticeProfiles.defaults;
   const main = elScore.closest('main');
   const practiceActive = () => !hosted || main.classList.contains('hosted-practice');
   let score, practice, timeline, fileName, importing = 0;
   const pieceCache = new Map();
-  let record, fingeringDigits = null, fingeringCustom = null, fingeringRequest = 0;
-  let hand = 'both', mode = 'wait', page = 0, finished = false, feedback = 'waiting', last = '';
+  let record, practiceAccount, fingeringDigits = null, fingeringCustom = null, fingeringRequest = 0;
+  let fingeringEnabled = false, setFingering = () => {};
+  let hand = 'both', mode = defaultProfile.mode, page = 0, finished = false, feedback = 'waiting', last = '';
   let rows = [], rowByBar = [], viewWidth = 0, effWidth = 0, zoom = 1, drawn;
-  let view = 'scroll', pace = 'free', viewBar = 0, stream;
-  let split = 0.5, keysTop = false, draggingPanes = false;
-  let userZoom = 1, paneContent = 0, baseCur = 1;
+  let view = defaultProfile.view, pace = defaultProfile.pace, viewBar = 0, stream;
+  let split = defaultProfile.split, keysTop = defaultProfile.keysTop, draggingPanes = false;
+  let userZoom = defaultProfile.zoom, paneContent = 0, baseCur = 1;
   let panning = false, panTimer = 0;
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
-  let tempoRate = 1;
+  let tempoRate = defaultProfile.rate;
   let audio, audioSpan, audioPosition, listening = false, audioOffset = 0, listenRequest = 0;
   const EARLY_WINDOW_MS = 70;
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
@@ -54,15 +56,15 @@
   const rowFirst = () => rows[page][0].bar.index;
   const rowLast = () => rows[page].at(-1).bar.index;
 
-  function snapshot(position = atMs) {
-    const next = mode === 'wait' && !picking && !panning ? target() : null;
+  function snapshot(position = atMs, exact = false) {
+    const next = !exact && mode === 'wait' && !picking && !panning ? target() : null;
     const bar = next?.bar ?? Piano.barAt(score, score.clock.toTick(position));
     return { bar: bar + 1, positionMs: Math.floor(next ? score.clock.toMs(next.raw) : position),
       loop: loop ? [loop.first + 1, loop.last + 1] : null, hand, mode, pace, rate: tempoRate };
   }
 
-  function checkpoint(position) {
-    if (hosted && practiceActive()) document.dispatchEvent(new CustomEvent('piano:checkpoint', { detail: snapshot(position) }));
+  function checkpoint(position, exact = false) {
+    if (hosted && practiceActive()) document.dispatchEvent(new CustomEvent('piano:checkpoint', { detail: snapshot(position, exact) }));
   }
 
   function drawKeyboard() {
@@ -410,7 +412,7 @@
     $('reset').title = resetLabel;
   }
 
-  function reseedWait(bar, exact = false) {
+  function reseedWait(bar, exact = false, animate = true) {
     cancelTravel();
     waitRound = 0;
     const steps = Piano.stepsFor(score, hand).filter(step => !loop || (step.bar >= loop.first && step.bar <= loop.last));
@@ -424,7 +426,7 @@
     practice = new Piano.Practice(steps, index < 0 ? steps.length : index);
     if (!exact && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
     waitTime = atMs;
-    if (exact && mode === 'wait' && target() && (waitRound || tick + 0.00001 < target().raw)) followTarget(performance.now());
+    if (animate && exact && mode === 'wait' && target() && (waitRound || tick + 0.00001 < target().raw)) followTarget(performance.now());
   }
 
   function stop(parkWait = true) {
@@ -551,6 +553,7 @@
       mode = 'tempo';
       for (const button of document.querySelectorAll('[data-mode]')) button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
       startTempo(true);
+      paintProfile();
     } catch (error) {
       if (request !== listenRequest) return;
       audio?.stop();
@@ -574,6 +577,7 @@
     for (const b of document.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed', String(b === button));
     paint();
     if (!wasListening) checkpoint();
+    paintProfile();
   });
 
   function paintRange() {
@@ -632,10 +636,12 @@
 
   function openScore(name, next, resume, fromCatalogue = null) {
     stop();
+    if (usingProfile) setProfileValues(chosenProfile());
     score = next;
     record = fromCatalogue;
     fingeringDigits = null;
     fingeringCustom = null;
+    fingeringEnabled = false;
     fingeringRequest++;
     $('fingering').setAttribute('aria-pressed', 'false');
     $('fingering').title = 'Fingersatz-Vorschläge einblenden';
@@ -655,9 +661,7 @@
       atMs = Math.max(score.clock.toMs(bar.rawStart), Math.min(score.clock.toMs(bar.rawEnd), resume.positionMs));
     }
     timeline = Piano.makeTimeline(score, hand);
-    for (const [choice, value] of Object.entries({ hand, mode, pace, rate: tempoRate })) {
-      for (const button of document.querySelectorAll(`[data-${choice}]`)) button.setAttribute('aria-pressed', String(String(value) === button.dataset[choice]));
-    }
+    syncChoices({ hand, mode, pace, rate: tempoRate, view });
     $('piece-title').textContent = name || 'Fünf Finger';
     const { num, den } = score.bars[0];
     $('piece-meta').textContent = `${score.bars.length} ${score.bars.length === 1 ? 'Takt' : 'Takte'} · ${num}/${den}${name ? ' · vereinfachte Notation' : ' · zum Ausprobieren'}`;
@@ -677,6 +681,8 @@
     cancelTravel();
     layout(mode === 'wait' && target() ? target().bar : cursorBar());
     paint();
+    paintProfile();
+    if (chosenProfile().fingering) setFingering(true, true);
   }
 
   function cancelTravel() {
@@ -960,13 +966,14 @@
     for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b === button));
     syncRange();
     seek(loop && (bar < loop.first || bar > loop.last) ? loop.first : bar, true);
+    paintProfile();
   });
   for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => {
     if (view === button.dataset.view) return;
     const bar = picking ? (view === 'scroll' ? viewBar : rowFirst()) : cursorBar();
     view = button.dataset.view;
     for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b === button));
-    layout(bar); paint();
+    layout(bar); paint(); paintProfile();
   });
   for (const button of document.querySelectorAll('[data-pace]')) button.addEventListener('click', () => {
     pace = button.dataset.pace;
@@ -974,6 +981,7 @@
     for (const b of document.querySelectorAll('[data-pace]')) b.setAttribute('aria-pressed', String(b === button));
     paint();
     checkpoint();
+    paintProfile();
   });
   $('choose').addEventListener('click', () => $('file').click());
   if (hosted) {
@@ -1006,15 +1014,29 @@
       layout(bar);
       paint();
     };
-    button.addEventListener('click', async () => {
+    setFingering = async (enabled, fromProfile = false) => {
       if (!record) return;
       status.hidden = true;
-      if (fingeringDigits) {
+      if (!enabled) {
         fingeringRequest++;
+        fingeringEnabled = false;
+        button.disabled = false;
         closeFingerPicker();
-        show(null);
+        if (fingeringDigits) show(null);
+        else {
+          button.setAttribute('aria-pressed', 'false');
+          button.title = 'Fingersatz-Vorschläge einblenden';
+        }
+        paintProfile();
         return;
       }
+      if (fromProfile) {
+        fingeringEnabled = true;
+        button.setAttribute('aria-pressed', 'true');
+        button.title = 'Fingersatz-Vorschläge ausblenden';
+      }
+      paintProfile();
+      if (fingeringDigits) return;
       const opened = record, request = ++fingeringRequest;
       button.disabled = true;
       try {
@@ -1027,6 +1049,7 @@
           }
           if (!response.ok) throw new Error('Fingersatz konnte nicht geladen werden.');
           const value = await response.json();
+          if (value?.account !== practiceAccount) throw new Error('Falsches Konto.');
           if (value?.digits !== null && (typeof value?.digits !== 'string'
             || value.digits.length !== opened.score.timed.length || !/^[0-5]+$/.test(value.digits))) throw new Error('Ungültiger Fingersatz.');
           if (value?.overrides != null && (typeof value.overrides !== 'object' || Array.isArray(value.overrides))) throw new Error('Ungültiger Fingersatz.');
@@ -1035,14 +1058,20 @@
         }
         if (request !== fingeringRequest) return;
         const { digits, reason } = opened.fingering;
-        if (digits) { const resolved = resolveFingering(opened.fingering, opened.score); show(resolved.digits, resolved.custom); }
+        if (digits) {
+          const resolved = resolveFingering(opened.fingering, opened.score);
+          fingeringEnabled = true;
+          show(resolved.digits, resolved.custom);
+          paintProfile();
+        }
         else showStatus(reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
           : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
       } catch {
         if (request !== fingeringRequest) return;
-        showStatus('Fingersatz konnte nicht geladen werden. Tippe erneut, um es noch einmal zu versuchen.');
+        showStatus('Fingersatz konnte nicht geladen werden.');
       } finally { if (request === fingeringRequest) button.disabled = false; }
-    });
+    };
+    button.addEventListener('click', () => setFingering(!fingeringEnabled));
 
     // ---- personal finger overrides --------------------------------------
     const fingerWrites = new Map();
@@ -1161,6 +1190,8 @@
         pieceCache.delete(detail.id);
         pieceCache.set(detail.id, entry);
         if (pieceCache.size > 6) pieceCache.delete(pieceCache.keys().next().value);
+        practiceAccount = detail.accountId;
+        initializeHostedProfiles(detail.profileData);
         openScore(detail.name, entry.score, detail.resume, entry);
         detail.result = { ok: true };
       } catch (error) { detail.result = { ok: false, error: error.message }; }
@@ -1362,7 +1393,7 @@
   // ---- practice screen layout: collapsible chrome, resizable panes --------
   const panes = $('panes'), paneScore = $('pane-score'), paneKeys = $('pane-keys'), divider = $('pane-divider');
   const grip = $('pane-grip'), scoreToggle = $('toggle-score'), keysToggle = $('toggle-keys');
-  let visiblePanes = 'both';
+  let visiblePanes = defaultProfile.visiblePanes;
   const clampSplit = value => Math.min(0.85, Math.max(0.15, value));
   function applyPanes() {
     panes.classList.toggle('keys-top', keysTop);
@@ -1402,15 +1433,21 @@
     resize(true, false);
   }
   function savePanes() {
-    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop, zoom: userZoom, visiblePanes })); } catch { /* private mode */ }
+    const key = hosted ? profileAccount && `lps:panes:${profileAccount}` : 'lps:panes';
+    try { if (key) localStorage.setItem(key, JSON.stringify({ split, keysTop, zoom: userZoom, visiblePanes })); } catch { /* private mode */ }
+    paintProfile();
   }
-  try {
-    const saved = JSON.parse(localStorage.getItem('lps:panes') || 'null');
-    if (saved && typeof saved.split === 'number') split = clampSplit(saved.split);
-    if (saved) keysTop = !!saved.keysTop;
-    if (saved && typeof saved.zoom === 'number') userZoom = Math.min(2.5, Math.max(0.4, saved.zoom));
-    if (saved && ['score', 'keys'].includes(saved.visiblePanes)) visiblePanes = saved.visiblePanes;
-  } catch { /* fall back to defaults */ }
+  function readPaneLayout(key) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || 'null');
+      if (!saved) return;
+      if (Number.isFinite(saved.split)) split = clampSplit(saved.split);
+      keysTop = !!saved.keysTop;
+      if (Number.isFinite(saved.zoom)) userZoom = Math.min(2.5, Math.max(0.4, saved.zoom));
+      if (['both', 'score', 'keys'].includes(saved.visiblePanes)) visiblePanes = saved.visiblePanes;
+    } catch { /* fall back to defaults */ }
+  }
+  readPaneLayout('lps:panes');
   applyPaneVisibility();
   scoreToggle.addEventListener('click', () => togglePane('keys'));
   keysToggle.addEventListener('click', () => togglePane('score'));
@@ -1469,6 +1506,138 @@
   $('collapse').addEventListener('click', () => setChrome(false));
   $('expand').addEventListener('click', () => setChrome(true));
   try { if (localStorage.getItem('lps:chrome') === 'collapsed') setChrome(false, false); } catch { /* keep default */ }
+
+  const profileButtons = [...document.querySelectorAll('[data-profile]')];
+  const profileSave = $('profile-save'), profileStatus = $('profile-status');
+  const localProfileKey = slot => `lps:profile:${slot}`;
+  let profiles = {}, activeProfile = 1, profileAccount, profileSaving = false, usingProfile = false;
+  const activeProfileKey = () => hosted ? `lps:active-profile:${profileAccount}` : 'lps:active-profile';
+  const chosenProfile = () => profiles[activeProfile] ?? defaultProfile;
+  const captureProfile = () => ({ mode, pace, rate: tempoRate, view, fingering: fingeringEnabled, split, keysTop, zoom: userZoom, visiblePanes });
+
+  function syncChoices(values) {
+    for (const [choice, value] of Object.entries(values)) {
+      for (const button of document.querySelectorAll(`[data-${choice}]`)) button.setAttribute('aria-pressed', String(String(value) === button.dataset[choice]));
+    }
+  }
+
+  function paintProfile() {
+    if (!score) return;
+    const hide = (hosted && !profileAccount) || PracticeProfiles.same(captureProfile(), chosenProfile());
+    if (hide && document.activeElement === profileSave) profileButtons[activeProfile - 1].focus();
+    profileSave.hidden = hide;
+    profileSave.disabled = profileSaving;
+  }
+
+  function setProfileValues(value) {
+    ({ mode, pace, view, split, keysTop, visiblePanes } = value);
+    tempoRate = value.rate;
+    userZoom = value.zoom;
+    applyPaneVisibility();
+  }
+
+  function applyProfile(value) {
+    if (!commitPan() && running) sampleTempo(performance.now());
+    const modeChanged = mode !== value.mode;
+    const timingChanged = modeChanged || pace !== value.pace || tempoRate !== value.rate;
+    // Keep an existing Wait cue (including its loop round) when only its settings change.
+    if (!modeChanged && mode === 'wait') listenRequest++;
+    else stop(false);
+    setProfileValues(value);
+    if (paneScore.hidden) picking = null;
+    syncChoices({ mode, pace, rate: tempoRate, view });
+    syncRange();
+    if (modeChanged) {
+      finished = false;
+      feedback = 'waiting';
+      reseedWait(cursorBar(), true, false);
+    }
+    fitKeyboard();
+    layout(cursorBar());
+    paint();
+    setFingering(value.fingering, true);
+    paintProfile();
+    if (timingChanged) checkpoint(atMs, true);
+  }
+
+  for (const button of profileButtons) button.addEventListener('click', () => {
+    const slot = Number(button.dataset.profile);
+    if (!hosted) {
+      const saved = readLocalProfile(slot);
+      if (saved) profiles[slot] = saved;
+    }
+    if (usingProfile && slot === activeProfile && PracticeProfiles.same(captureProfile(), chosenProfile())) return;
+    selectProfile(slot);
+    text(profileStatus, '');
+    applyProfile(chosenProfile());
+  });
+
+  function selectProfile(slot) {
+    usingProfile = true;
+    activeProfile = slot;
+    syncChoices({ profile: activeProfile });
+    try { localStorage.setItem(activeProfileKey(), String(slot)); } catch { /* selection lasts for this page */ }
+  }
+
+  profileSave.addEventListener('click', async () => {
+    if (profileSaving || (hosted && !profileAccount)) return;
+    const slot = activeProfile;
+    const value = captureProfile();
+    text(profileStatus, '');
+    try {
+      if (hosted) {
+        profileSaving = true;
+        paintProfile();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        try {
+          const result = await fetch('api/profiles', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ accountId: profileAccount, slot, profile: value }),
+            signal: controller.signal,
+          });
+          if (!result.ok) throw new Error('Profil nicht gespeichert.');
+        } finally { clearTimeout(timer); }
+      } else {
+        localStorage.setItem(localProfileKey(slot), JSON.stringify(value));
+      }
+      profiles[slot] = value;
+      if (slot === activeProfile) selectProfile(slot);
+    } catch { if (slot === activeProfile) text(profileStatus, 'Nicht gespeichert.'); }
+    finally { profileSaving = false; paintProfile(); }
+  });
+
+  function readLocalProfile(slot) {
+    try { return PracticeProfiles.read(JSON.parse(localStorage.getItem(localProfileKey(slot)))); }
+    catch { return null; }
+  }
+
+  function restoreProfiles(saved) {
+    for (const slot of [1, 2, 3]) {
+      const value = hosted ? PracticeProfiles.read(saved?.[slot]) : readLocalProfile(slot);
+      if (value) profiles[slot] = value;
+    }
+    let selected;
+    try { selected = localStorage.getItem(activeProfileKey()); } catch { /* use the default slot */ }
+    if (['1', '2', '3'].includes(selected)) {
+      usingProfile = true;
+      activeProfile = Number(selected);
+      syncChoices({ profile: activeProfile });
+    } else usingProfile = Object.keys(profiles).length > 0;
+  }
+
+  function initializeHostedProfiles(data) {
+    if (profileAccount) return;
+    for (const button of profileButtons) button.disabled = !data;
+    text(profileStatus, data ? '' : 'Profile nicht geladen.');
+    if (!data) return;
+    profileAccount = data.accountId;
+    readPaneLayout(`lps:panes:${profileAccount}`);
+    applyPaneVisibility();
+    restoreProfiles(data.slots);
+  }
+
+  if (!hosted) restoreProfiles();
 
   let width = elScore.clientWidth, height = elScore.clientHeight;
   if (!hosted) openScore('', Piano.makeScore(demo));

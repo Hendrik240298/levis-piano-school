@@ -32,6 +32,8 @@ Beim Upgrade von v1.2.0 übernimmt v1.2.1 die Einladungen in `users.json` und er
 
 ## Übungsdaten
 
+Seit v1.10.0 liegen gespeicherte Profile in `profiles.json` im selben Datenverzeichnis und gehören zur Sicherung. Die Datei entsteht beim ersten Speichern; bestehende Daten brauchen keine Umwandlung.
+
 Das private Übungsprotokoll hat feste Schutzgrenzen (1 MiB pro Durchlauf, 16 MiB oder 2.048 Durchläufe pro Konto, 32 MiB Speicherreserve für den Host). Ist ein Durchlauf voll, setzt die App die Aufzeichnung in einem neuen Durchlauf fort. Ist das Konto voll, pausiert sie sichtbar; die Person kann unter **Übestatistik** ihre Sicherung herunterladen und danach den gespeicherten Verlauf ausdrücklich leeren. Alte Daten werden nie automatisch gelöscht. Der JSON-Export speichert eine auswertbare Kopie. Nur Betreiber mit Zugriff auf das Datenvolume können die Protokolldateien außerhalb der App lesen; Volume und Sicherung entsprechend schützen.
 
 Beim Entfernen eines Kontos werden dessen Übungsverlauf, Diagnose und persönliche Fingersatz-Korrekturen in `data/retired-accounts/<id>/` abgelegt. Der Server versucht das beim Löschen und nach einem Neustart erneut; schlägt die Sicherung fehl, antwortet die Verwaltung mit `202` und das Konto ist trotzdem abgemeldet und nicht mehr zugänglich. Diese Ablage wird nicht über HTTP ausgeliefert und nicht automatisch gelöscht. Operatoren können sie in einer Sicherung aufbewahren oder bei Bedarf außerhalb der laufenden App kontrolliert entfernen. Das Archiv wird nicht als aktives Konto wiederhergestellt.

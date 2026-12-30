@@ -36,6 +36,7 @@ const guest = await (await call('/api/session')).json();
 assert.equal(guest.authed, false);
 assert.equal(guest.setup, phase === 'setup');
 await call('/api/music', { expected: 401 });
+await call('/api/profiles', { expected: 401 });
 await call(phase === 'setup' ? '/api/setup' : '/api/login', { method: 'POST', json: { username, key } });
 const state = await (await call('/api/session')).json();
 assert.equal(state.setup, false);
@@ -48,12 +49,17 @@ const midi = Uint8Array.from([
   77,84,104,100,0,0,0,6,0,0,0,1,0,96,77,84,114,107,0,0,0,12,
   0,0x90,60,80,24,0x80,60,0,0,0xff,0x2f,0,
 ]);
+const profile = { mode: 'tempo', pace: 'free', rate: 0.5, view: 'page', fingering: true,
+  split: 0.6, keysTop: true, zoom: 1.1, visiblePanes: 'both' };
 if (phase === 'setup') {
+  assert.deepEqual((await (await call('/api/profiles')).json()).slots, {});
+  await call('/api/profiles', { method: 'POST', json: { accountId: state.accountId, slot: 2, profile } });
   const form = new FormData();
   form.append('file', new Blob([midi], { type: 'audio/midi' }), 'Synthetic.mid');
   const piece = await (await call('/api/music', { method: 'POST', form })).json();
   await call('/api/plays', { method: 'POST', json: { id: piece.id } });
 }
+assert.deepEqual(await (await call('/api/profiles')).json(), { accountId: state.accountId, slots: { 2: profile } });
 const catalogue = await (await call('/api/music')).json();
 assert.deepEqual(catalogue.map(item => item.name), ['Synthetic']);
 const [piece] = catalogue;
@@ -63,4 +69,4 @@ const recent = await (await call('/api/recent')).json();
 assert.deepEqual(recent.map(item => item.id), [piece.id]);
 const journal = await (await call('/api/practice/export')).json();
 assert.deepEqual(journal.takes, []);
-console.log(`Hosted ${phase}: version, gate, account, catalogue bytes, recents and journal export OK`);
+console.log(`Hosted ${phase}: version, gate, account, profile, catalogue bytes, recents and journal export OK`);

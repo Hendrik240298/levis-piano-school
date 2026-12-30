@@ -274,16 +274,33 @@
     return node;
   }
 
+  let profilesRequest;
+  function loadProfiles() {
+    if (profilesRequest) return profilesRequest;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    return profilesRequest = api('profiles', { signal: controller.signal }).then(data => {
+      if (data?.accountId !== session.accountId || !data.slots || Array.isArray(data.slots) || typeof data.slots !== 'object') {
+        throw new Error('Ungültige Profile.');
+      }
+      return data;
+    }).catch(() => {
+      profilesRequest = null;
+      return null;
+    }).finally(() => clearTimeout(timer));
+  }
+
   async function practice(item, grid, resume) {
     const request = ++selection;
     status.textContent = `„${item.name}“ wird geladen …`;
     try {
       const res = await fetch(`api/music/${item.id}/file`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const [buffer, profileData] = await Promise.all([res.arrayBuffer(), loadProfiles()]);
+      const bytes = new Uint8Array(buffer);
       if (request !== selection) return;
       // Dispatch is synchronous. The practice UI must acknowledge a rendered score.
-      const detail = { name: item.name, id: item.id, bytes, resume, result: null };
+      const detail = { name: item.name, id: item.id, bytes, resume, profileData, accountId: session.accountId, result: null };
       document.dispatchEvent(new CustomEvent('piano:open-score', { detail }));
       if (!detail.result?.ok) throw new Error(`Datei nicht geöffnet: ${detail.result?.error || 'Übepult nicht erreichbar.'}`);
       returnTile = { grid, id: item.id };
@@ -774,6 +791,7 @@
     showCatalog();
     catalogHeading.focus();
     initialResume = refreshResume();
+    loadProfiles();
     refreshCatalog();
     refreshRecent();
   }

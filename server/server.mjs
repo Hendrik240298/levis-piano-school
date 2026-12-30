@@ -13,6 +13,7 @@ import { parseMultipart } from './multipart.mjs';
 import { createPractice, PRACTICE_JSON_LIMIT } from './practice.mjs';
 import { createDiagnostics, DIAGNOSTIC_JSON_LIMIT } from './diagnostics.mjs';
 import { createRetiredAccounts } from './retired-accounts.mjs';
+import PracticeProfiles from '../src/profiles.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SESSION_MS = 30 * 24 * 3600 * 1000;
@@ -31,6 +32,9 @@ const constantTime = (a, b) => {
 };
 const validKey = value => typeof value === 'string' && value.length >= 20 && value.length <= 200 && !/[^\x20-\x7e]/.test(value);
 const cleanText = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, max) : '';
+const profileSlots = ['1', '2', '3'];
+const validateProfiles = store => isObject(store) && Object.entries(store).every(([id, slots]) => isAccountId(id)
+  && isObject(slots) && Object.entries(slots).every(([slot, profile]) => profileSlots.includes(slot) && PracticeProfiles.read(profile)));
 function validateFingers(store) {
   if (!isObject(store)) return false;
   let total = 0;
@@ -134,21 +138,26 @@ export function createServer(options = {}) {
     quota(options.maxMediaFiles ?? process.env.MAX_MEDIA_FILES, 1000));
   const plays = new JsonStore(path.join(dataDir, 'plays.json'), [], validatePlays);
   const fingers = new JsonStore(path.join(dataDir, 'fingers.json'), {}, validateFingers);
+  const profileFile = path.join(dataDir, 'profiles.json');
+  const profiles = new JsonStore(profileFile, {}, validateProfiles);
   const practice = createPractice(dataDir);
   const diagnostics = createDiagnostics(dataDir, options.diagnosticsCapBytes);
   const retired = createRetiredAccounts(dataDir, {
     archiveExtra: async (id, target) => {
-      try {
-        await fingers.assertAvailable();
-        const current = await fingers.load();
-        if (!own(current, id)) return true;
-        await atomicWrite(path.join(target, 'fingers.json'), JSON.stringify({ [id]: current[id] }));
-        await fingers.update(draft => { delete draft[id]; });
-        return true;
-      } catch {
-        console.warn('Personal finger overrides could not be archived.');
-        return false;
+      let ok = true;
+      for (const [file, store] of [['fingers.json', fingers], ['profiles.json', profiles]]) {
+        try {
+          await store.assertAvailable();
+          const current = await store.load();
+          if (!own(current, id)) continue;
+          await atomicWrite(path.join(target, file), JSON.stringify({ [id]: current[id] }));
+          await store.update(draft => { delete draft[id]; });
+        } catch {
+          console.warn(`Personal data could not be archived: ${file}`);
+          ok = false;
+        }
       }
+      return ok;
     },
   });
   const feedbackFile = path.join(dataDir, 'feedback.md');
@@ -176,7 +185,7 @@ export function createServer(options = {}) {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     const [upgrade, catalogue, history] = await Promise.all([inspectAccounts(accounts, dataDir), media.load(), plays.load()]);
     const initialized = Object.keys(upgrade.data.users).length > 0;
-    if (!initialized && (catalogue.length || history.length || await fileInfo(feedbackFile))) {
+    if (!initialized && (catalogue.length || history.length || await fileInfo(feedbackFile) || await fileInfo(profileFile))) {
       throw new Error('Account state is missing for existing site data.');
     }
     await mkdir(musicDir, { recursive: true, mode: 0o700 });
@@ -447,6 +456,28 @@ export function createServer(options = {}) {
     };
     await authorize();
     const personal = operation => retired.use(user.id, authorize, operation);
+
+    if (step === 'profiles' && route.length === 2) {
+      const withProfiles = operation => personal(async () => {
+        try { return await operation(); }
+        catch { throw new RequestError(503, 'Profile sind nicht verfügbar.'); }
+      });
+      if (method === 'GET') {
+        const slots = await withProfiles(async () => {
+          await profiles.assertAvailable();
+          return (await profiles.load())[user.id] ?? {};
+        });
+        return sendJson(res, 200, { accountId: user.id, slots });
+      }
+      if (method === 'POST') {
+        const { accountId, slot, profile } = await readJson(req, 2048);
+        if (accountId !== user.id) throw noUser();
+        const value = PracticeProfiles.read(profile);
+        if (!Number.isInteger(slot) || !profileSlots.includes(String(slot)) || !value) throw new RequestError(400, 'Ungültiges Profil.');
+        await withProfiles(() => profiles.update(draft => { (draft[user.id] ??= {})[slot] = value; }));
+        return sendJson(res, 200, { slot, profile: value });
+      }
+    }
 
     if (step === 'music') {
       if (route.length === 2 && method === 'GET') return sendJson(res, 200, (await media.load()).map(entry => media.view(entry, user)));

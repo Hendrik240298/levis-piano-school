@@ -87,6 +87,18 @@ test('hosted shell hides practice during delayed session and offers a retry afte
   assert.equal(await practiceView(page).isVisible(), false);
 });
 
+test('hosted catalogue opens without AbortSignal.timeout', async t => {
+  const page = await pageFor(t);
+  await page.addInitScript(() => { AbortSignal.timeout = undefined; });
+  await catalogue(page, [piece('probe', 'Älterer Browser')]);
+  await page.route('**/api/music/probe/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/profiles', route => json(route, { accountId: activeSession.accountId, slots: {} }));
+  await page.goto(origin);
+  await tileButton(page, 'Älterer Browser').click();
+  await currentTitle(page, 'Älterer Browser').waitFor();
+  await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
+});
+
 test('hosted HTML presents only the loading gate without JavaScript', async t => {
   const page = await pageFor(t, { javaScriptEnabled: false });
   await page.goto(origin);
@@ -759,7 +771,7 @@ test('hosted keys-only view can toggle cue fingering with the score hidden', asy
   const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
   await catalogue(page, [piece('probe', 'Probe')]);
   await page.route('**/api/music/probe/file', route => midiFile(route, midi(65)));
-  await page.route('**/api/music/probe/fingering', route => json(route, { digits: '23', reason: null }));
+  await page.route('**/api/music/probe/fingering', route => json(route, { digits: '23', reason: null, account: activeSession.accountId }));
   await page.goto(origin);
   await tileButton(page, 'Probe').click();
   await page.getByRole('button', { name: 'Notenblatt', exact: true }).click();
@@ -798,7 +810,7 @@ test('conflicting hand digits stay in the score and leave the shared cue key unn
   const page = await pageFor(t);
   await catalogue(page, [piece('unison', 'Probe')]);
   await page.route('**/api/music/unison/file', route => midiFile(route, handsMidi(60, 60)));
-  await page.route('**/api/music/unison/fingering', route => json(route, { digits: '2413', reason: null }));
+  await page.route('**/api/music/unison/fingering', route => json(route, { digits: '2413', reason: null, account: activeSession.accountId }));
   await page.goto(origin);
   await tileButton(page, 'Probe').click();
   await page.getByRole('button', { name: 'Fingersatz', exact: true }).click();
@@ -870,6 +882,79 @@ async function realFingering(t, withOverlay = true, bytes = handsMidi()) {
   }
   return { page, base, credentials, url, toggle, scoreDigits, keyDigits, firstDigit, open, choose, nextSave, overrides };
 }
+
+test('hosted profiles restore on a fresh browser, including fingering, and stay private', async t => {
+  const { page, base, credentials, toggle, firstDigit, open } = await realFingering(t, false);
+  const url = `${base}api/profiles`;
+  const read = async browserPage => {
+    const response = await browserPage.request.get(url);
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const original = await read(page);
+  assert.deepEqual(original.slots, {});
+  await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
+  await toggle.click();
+  await firstDigit.waitFor();
+  await page.locator('[data-view="page"]').click();
+  const save = page.getByRole('button', { name: 'Profil speichern', exact: true });
+  await save.click();
+  await save.waitFor({ state: 'hidden' });
+  const stored = await read(page);
+  assert.deepEqual(Object.keys(stored.slots), ['2']);
+  assert.equal(stored.slots[2].fingering, true);
+  assert.equal(stored.slots[2].view, 'page');
+
+  const fresh = await pageFor(t);
+  assert.equal((await fresh.request.post(`${base}api/login`, { data: credentials })).status(), 200);
+  await fresh.goto(base);
+  await tileButton(fresh, 'Probe A').first().click();
+  await fresh.getByRole('button', { name: 'Profil 2', exact: true }).click();
+  await fresh.locator('#score .fingering-number').first().waitFor();
+  assert.equal(await fresh.locator('[data-view="page"]').getAttribute('aria-pressed'), 'true');
+  await fresh.getByRole('button', { name: 'Fingersatz', exact: true }).click();
+  await fresh.locator('#score .fingering-number').first().waitFor({ state: 'hidden' });
+  assert.deepEqual(await read(fresh), stored, 'temporary edit did not change the snapshot');
+  await page.locator('[data-view="scroll"]').click();
+  await open('Probe B');
+  await page.locator('#score .fingering-number').first().waitFor();
+  assert.equal(await page.locator('[data-view="page"]').getAttribute('aria-pressed'), 'true', 'a new piece starts with the selected saved profile');
+
+  const other = await pageFor(t);
+  const invitation = await page.request.post(`${base}api/admin/invites`);
+  assert.equal(invitation.status(), 200);
+  const { key } = await invitation.json();
+  assert.equal((await other.request.post(`${base}api/register`, { data: { username: 'Andere', key } })).status(), 200);
+  const theirs = await read(other);
+  assert.deepEqual(theirs.slots, {});
+  assert.notEqual(theirs.accountId, stored.accountId);
+  const wrongAccount = await other.request.post(url, { data: { accountId: stored.accountId, slot: 2, profile: stored.slots[2] } });
+  assert.equal(wrongAccount.status(), 401);
+  const invalid = await page.request.post(url, { data: { accountId: stored.accountId, slot: 4, profile: stored.slots[2] } });
+  assert.equal(invalid.status(), 400);
+  assert.deepEqual(await read(page), stored);
+});
+
+test('a profile never displays another account’s personal fingering after a cookie switch', async t => {
+  const { page, base, toggle, firstDigit, open } = await realFingering(t, false);
+  await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
+  await toggle.click();
+  await firstDigit.waitFor();
+  const save = page.getByRole('button', { name: 'Profil speichern', exact: true });
+  await save.click();
+  await save.waitFor({ state: 'hidden' });
+  const { key } = await (await page.request.post(`${base}api/admin/invites`)).json();
+  assert.equal((await page.context().request.post(`${base}api/register`, { data: { username: 'Andere', key } })).status(), 200);
+  const items = await (await page.request.get(`${base}api/music`)).json();
+  const url = `${base}api/music/${items.find(item => item.name === 'Probe B').id}/fingering`;
+  const identity = await (await page.request.get(url)).json();
+  assert.equal((await page.request.post(url, { data: { index: 0, finger: 5, account: identity.account } })).status(), 200);
+  const loaded = page.waitForResponse(response => response.url() === url);
+  await open('Probe B');
+  assert.equal((await loaded).status(), 200);
+  await page.waitForFunction(() => !document.getElementById('fingering').disabled);
+  assert.equal(await page.locator('#score .fingering-number').count(), 0);
+});
 
 for (const switchPiece of [false, true]) {
   test(`a committed fingering reply cannot ${switchPiece ? 'paint a different score' : 'reopen a hidden overlay'}`, async t => {
@@ -1099,9 +1184,9 @@ test('hosted fingering is opt-in, follows both score views and reuses the piece 
       return json(route, { ok: true });
     }
     requests++;
-    return json(route, { digits: '23', reason: null, overrides: { ...overrides } });
+    return json(route, { digits: '23', reason: null, overrides: { ...overrides }, account: activeSession.accountId });
   });
-  await page.route('**/api/music/unknown/fingering', route => json(route, { digits: null, reason: 'hands' }));
+  await page.route('**/api/music/unknown/fingering', route => json(route, { digits: null, reason: 'hands', account: activeSession.accountId }));
   await page.goto(origin);
   await tileButton(page, 'Eigenes Stück').click();
   const toggle = page.getByRole('button', { name: 'Fingersatz', exact: true });
@@ -1343,6 +1428,33 @@ test('pausing silent Tempo saves the exact time between animation frames', async
   assert.equal((await saved).status(), 200);
   assert.equal(written.at(-1).state.positionMs, 251);
   assert.deepEqual(written.at(-1).events, []);
+});
+
+test('switching a running Tempo exercise to a Wait profile saves its exact cursor', async t => {
+  const page = await pageFor(t);
+  const id = 'profile-cursor', written = [];
+  await catalogue(page, [piece(id, 'Profilposition')]);
+  await page.route(`**/api/music/${id}/file`, route => midiFile(route, midi(65)));
+  await page.route('**/api/profiles', route => json(route, { accountId: activeSession.accountId, slots: {} }));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice', route => {
+    written.push(route.request().postDataJSON());
+    return json(route, { ok: true });
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Profilposition').click();
+  await page.locator('[data-mode="tempo"]').click();
+  const time = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  await page.locator('#play').click();
+  await page.clock.runFor(251);
+  await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/practice') && response.request().method() === 'POST');
+  await back(page).click();
+  assert.equal((await saved).status(), 200);
+  assert.equal(written.at(-1).state.mode, 'wait');
+  assert.equal(written.at(-1).state.positionMs, 251);
 });
 
 test('returning to the catalogue samples running silent Tempo without changing the displayed frame', async t => {

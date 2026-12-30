@@ -49,6 +49,7 @@ Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` o
 
 | Bereich | Wirkung |
 | --- | --- |
+| **Profil 1–3** | Ein Profil wählen, Übemodus oder Ansicht ändern, dann **Profil speichern**. Ohne Speichern bleibt das Profil unverändert. Kontogebunden im Docker-Betrieb, lokal in der Offline-Datei. |
 | **Warten / Tempo** | Warten stoppt an jeder Spielstelle; Tempo spielt die gewählte Passage automatisch ab. |
 | **Im Takt / Frei** | Bestimmt, ob eine Spielstelle erst am Zeiger oder schon vorher zählt. Standard: **Frei**. |
 | **Beide / Links / Rechts** | Filtert die sichtbaren Noten und die erwarteten Anschläge nach Hand. |

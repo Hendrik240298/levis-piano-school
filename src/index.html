@@ -40,6 +40,18 @@
     <p id="file-error" class="banner error" role="alert" hidden></p>
     <div class="drawer" id="drawer">
       <div class="tools">
+        <div class="profile-tools" id="profile-tools">
+          <div class="profile-slots" role="group" aria-label="Profil">
+            <span aria-hidden="true">Profil</span>
+            <div class="modes">
+              <button data-profile="1" aria-label="Profil 1" aria-pressed="true" type="button">1</button>
+              <button data-profile="2" aria-label="Profil 2" aria-pressed="false" type="button">2</button>
+              <button data-profile="3" aria-label="Profil 3" aria-pressed="false" type="button">3</button>
+            </div>
+          </div>
+          <button id="profile-save" class="subtle" type="button" hidden>Profil speichern</button>
+          <span id="profile-status" role="status"></span>
+        </div>
         <div class="modes" aria-label="Übemodus" role="group">
           <button data-mode="tempo" aria-pressed="false" type="button">Tempo</button>
           <button data-mode="wait" aria-pressed="true" type="button">Warten</button>
@@ -137,6 +149,7 @@
 </main>
 <script id="piano-core">/* CORE */</script>
 <script id="piano-fingering">/* FINGERING */</script>
+<script id="piano-profiles">/* PROFILES */</script>
 <script>/* GLYPHS */</script>
 <script>/* SCORE */</script>
 <script id="piano-reference-audio">/* AUDIO */</script>
