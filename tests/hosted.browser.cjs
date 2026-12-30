@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 const buildVersion = `v${require('../package.json').version}`;
 
 const artifact = path.resolve(__dirname, '../dist/index.html');
-const activeSession = { mode: 'hosted', authed: true, setup: false, username: 'fixture', role: 'user' };
+const activeSession = { mode: 'hosted', authed: true, setup: false, username: 'fixture', role: 'user', accountId: '4'.repeat(32) };
 const guestSession = { mode: 'hosted', authed: false, setup: false, username: null, role: null };
 const empty = route => json(route, []);
 let browser, server, origin;
@@ -359,7 +359,7 @@ test('feedback labels its field and clears failed reporting on retry', async t =
   assert.equal(await message.inputValue(), '');
 });
 
-test('real loopback server saves only the successfully opened score to recents', async t => {
+async function loopback(t) {
   const { createServer } = await import('../server/server.mjs');
   const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-browser-'));
   const local = createServer({ dataDir, allowSetup: true });
@@ -368,7 +368,11 @@ test('real loopback server saves only the successfully opened score to recents',
     await new Promise(resolve => local.close(resolve));
     await rm(dataDir, { recursive: true, force: true });
   });
-  const base = `http://127.0.0.1:${local.address().port}/`;
+  return `http://127.0.0.1:${local.address().port}/`;
+}
+
+test('real loopback server saves only the successfully opened score to recents', async t => {
+  const base = await loopback(t);
   const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
   await fakeKeyboard(page);
   const servedHtml = await (await fetch(base)).text();
@@ -430,6 +434,111 @@ test('real loopback server saves only the successfully opened score to recents',
   assert.deepEqual(journal.takes.flatMap(take => take.events).filter(event => event[1] === 0x90).map(event => event[2]).sort(), [65, 65, 67]);
 });
 
+test('real hosted journal saves a 128-pitch chord on exact retry and rejects a different signed-in account', async t => {
+  const base = await loopback(t);
+  const page = await pageFor(t);
+  await fakeKeyboard(page);
+  const adminKey = randomUUID();
+  const call = (path, data) => page.request.post(`${base}api/${path}`, { data });
+  assert.equal((await call('setup', { username: 'WideTest', key: adminKey })).status(), 200);
+  const { key } = await (await call('admin/invites', { note: 'Synthetic account' })).json();
+  await page.goto(base);
+  const session = () => page.request.get(`${base}api/session`).then(response => response.json());
+  const original = (await session()).accountId;
+  const pitches = Array.from({ length: 128 }, (_, pitch) => pitch);
+  const track = Buffer.from([...pitches.flatMap(pitch => [0, 0x90, pitch, 90]),
+    ...pitches.flatMap((pitch, i) => [i === 0 ? 48 : 0, 0x80, pitch, 0]), 0, 0xff, 0x2f, 0]);
+  const header = Buffer.from(midi(65).subarray(0, 22));
+  header.writeUInt32BE(track.length, 18);
+  await page.locator('.screen input[type=file]').setInputFiles({ name: 'Alle Töne.mid', mimeType: 'audio/midi', buffer: Buffer.concat([header, track]) });
+  const packets = [];
+  let outage = true;
+  await page.route('**/api/practice', route => {
+    packets.push(route.request().postDataJSON());
+    if (!outage) return route.continue();
+    outage = false;
+    return json(route, { error: 'Testweise nicht verfügbar' }, 503);
+  });
+  await tileButton(page, 'Alle Töne').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  const time = new Date();
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  const status = code => page.waitForResponse(response => response.url().endsWith('/api/practice') && response.status() === code, { timeout: 5000 });
+  await page.evaluate(() => window.testMidi([0x90, 60, 81]));
+  let rejected = status(503);
+  await back(page).click();
+  await rejected;
+  await page.locator('.screen').getByText(/versucht es erneut/).waitFor();
+  const saved = status(200);
+  await page.clock.runFor(5000);
+  await saved;
+  assert.equal(packets[0].events[0][7], pitches.join(','));
+  assert.equal(packets[0].accountId, original);
+  assert.deepEqual(packets[1], packets[0]);
+  const journal = () => page.request.get(`${base}api/practice/export`).then(response => response.json());
+  assert.deepEqual((await journal()).takes[0].events, packets[0].events);
+
+  await page.getByRole('button', { name: /Weiterüben.*Alle Töne/ }).click();
+  await currentTitle(page, 'Alle Töne').waitFor();
+  await page.evaluate(() => window.testMidi([0x90, 61, 81]));
+  outage = true;
+  rejected = status(503);
+  await back(page).click();
+  await rejected;
+  await page.locator('.screen').getByText(/versucht es erneut/).waitFor();
+  assert.equal((await call('register', { username: 'SecondTest', key })).status(), 200);
+  assert.notEqual((await session()).accountId, original);
+  const mismatch = status(409);
+  await page.clock.runFor(5000);
+  assert.equal((await (await mismatch).json()).code, 'practice_reload');
+  assert.deepEqual(packets[3], packets[2]);
+  assert.deepEqual((await journal()).takes, []);
+  await page.clock.runFor(6000);
+  assert.equal(packets.length, 4);
+});
+
+test('hosted exit immediately after a timed cue resumes at the next attack', async t => {
+  const page = await pageFor(t);
+  await fakeKeyboard(page);
+  const id = 'fixture-midi';
+  const written = [];
+  await catalogue(page, [piece(id, 'Timed')]);
+  const score = midi(65);
+  // Shorten the first gap and insert a third attack.
+  const track = Buffer.from([0, 0x90, 65, 80, 48, 0x80, 65, 0, 48, 0x90, 67, 80, 48, 0x80, 67, 0,
+    48, 0x90, 69, 80, 48, 0x80, 69, 0, 0, 0xff, 0x2f, 0]);
+  score.writeUInt32BE(track.length, 18);
+  await page.route(`**/api/music/${id}/file`, route => midiFile(route, Buffer.concat([score.subarray(0, 22), track])));
+  await page.route('**/api/practice/resume', route => json(route, { items: written.length ? [{ pieceId: id, title: 'Timed', state: written.at(-1).state }] : [] }));
+  await page.route('**/api/practice', route => {
+    written.push(route.request().postDataJSON());
+    return json(route, {});
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Timed').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  const time = new Date();
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  await page.getByRole('button', { name: 'Im Takt', exact: true }).click();
+  await page.evaluate(() => window.testMidi([0x90, 65, 81]));
+  await page.clock.runFor(100);
+  await page.evaluate(() => window.testMidi([0x90, 67, 81]));
+  assert.equal(await page.locator('#count').textContent(), '1 / 3');
+  await page.clock.runFor(450);
+  // The early attack completes only at its cue; no release or later MIDI event follows.
+  assert.equal(await page.locator('#count').textContent(), '2 / 3');
+  await back(page).click();
+  await page.getByRole('button', { name: /Weiterüben.*Timed/ }).waitFor();
+  assert.ok(written.at(-1).state.positionMs >= 500);
+  await page.getByRole('button', { name: /Weiterüben.*Timed/ }).click();
+  await currentTitle(page, 'Timed').waitFor();
+  assert.equal(await page.locator('#key-names').textContent(), 'A4');
+});
+
 async function fakeKeyboard(page) {
   await page.addInitScript(() => {
     const make = id => ({ id, name: id, state: 'connected', onmidimessage: null });
@@ -441,6 +550,131 @@ async function fakeKeyboard(page) {
     };
   });
 }
+
+test('a permanently rejected practice batch does not retry or discard subsequent attacks', async t => {
+  const page = await pageFor(t);
+  await fakeKeyboard(page);
+  await catalogue(page, [piece('fixture-midi', 'Teststück')]);
+  await page.route('**/api/music/fixture-midi/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  const packets = [];
+  await page.route('**/api/practice', route => {
+    packets.push(route.request().postDataJSON());
+    return packets.length === 1 ? json(route, { error: 'Testfehler' }, 400) : json(route, {});
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Teststück').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  const time = new Date();
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  const post = () => page.waitForResponse(response => response.url().endsWith('/api/practice'), { timeout: 5000 });
+  const rejected = post();
+  await page.evaluate(() => window.testMidi([0x90, 65, 81]));
+  await page.clock.runFor(5000);
+  assert.equal((await rejected).status(), 400);
+  const next = post();
+  await page.evaluate(() => window.testMidi([0x90, 66, 81]));
+  await back(page).click();
+  assert.equal((await next).status(), 200);
+  assert.deepEqual(packets.map(packet => packet.events.map(event => event[2])), [[65], [66]]);
+  assert.ok(packets.every(packet => packet.accountId === activeSession.accountId));
+  await page.clock.runFor(6000);
+  assert.equal(packets.length, 2);
+});
+
+test('a take limit rolls the unsaved attacks to a new take without changing their practice times', async t => {
+  const page = await pageFor(t);
+  await fakeKeyboard(page);
+  await catalogue(page, [piece('fixture-midi', 'Teststück')]);
+  await page.route('**/api/music/fixture-midi/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  const packets = [];
+  await page.route('**/api/practice', route => {
+    packets.push(route.request().postDataJSON());
+    return packets.length === 2 ? json(route, { error: 'Durchlauf voll', code: 'practice_take_full' }, 507) : json(route, {});
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Teststück').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  const time = new Date();
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  const saved = () => page.waitForResponse(response => response.url().endsWith('/api/practice') && response.status() === 200, { timeout: 5000 });
+  let success = saved();
+  await page.evaluate(() => window.testMidi([0x90, 65, 81]));
+  await page.clock.runFor(5000);
+  await success;
+  success = saved();
+  await page.evaluate(() => window.testMidi([0x90, 67, 81]));
+  await back(page).click();
+  await success;
+  assert.equal(packets.length, 3);
+  const [first, rejected, rolled] = packets;
+  assert.equal(rejected.id, first.id);
+  assert.equal(rejected.seq, 1);
+  assert.equal(rolled.seq, 0);
+  assert.notEqual(rolled.id, first.id);
+  assert.equal(rolled.continuedFrom, first.id);
+  assert.deepEqual(rolled.events.map(([ms, ...midi]) => [ms + rolled.startedAt, ...midi]),
+    rejected.events.map(([ms, ...midi]) => [ms + rejected.startedAt, ...midi]));
+});
+
+test('a full account waits for explicit export and clear before saving its pending attacks', async t => {
+  const page = await pageFor(t);
+  await fakeKeyboard(page);
+  await catalogue(page, [piece('fixture-midi', 'Teststück')]);
+  await page.route('**/api/music/fixture-midi/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice/stats?*', route => json(route, { days: [], pieces: [], idleGapMs: 30000 }));
+  const revision = '"' + 'a'.repeat(64) + '"';
+  let exported = 0, cleared = 0;
+  const packets = [];
+  await page.route('**/api/practice/export', route => {
+    exported++;
+    assert.equal(route.request().headers()['x-practice-account'], activeSession.accountId);
+    return route.fulfill({ json: { version: 2, takes: [] }, headers: { etag: revision } });
+  });
+  await page.route('**/api/practice/clear', route => {
+    cleared++;
+    assert.deepEqual(route.request().postDataJSON(), { accountId: activeSession.accountId, revision });
+    return json(route, { generation: '7c555555-5555-4555-8555-555555555555' });
+  });
+  await page.route('**/api/practice', route => {
+    packets.push(route.request().postDataJSON());
+    return cleared ? json(route, {}) : json(route, { error: 'Dein Übungsspeicher ist voll.', code: 'practice_account_full' }, 507);
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Teststück').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.evaluate(() => window.testMidi([0x90, 65, 81]));
+  await back(page).click();
+  await page.getByText(/Dein Übungsspeicher ist voll/, { exact: false }).filter({ visible: true }).waitFor();
+  await page.getByRole('button', { name: 'Übestatistik', exact: true }).click();
+  const stats = page.getByRole('dialog', { name: 'Übestatistik' });
+  const clear = stats.getByRole('button', { name: 'Gespeicherte Übungsdaten leeren', exact: true });
+  assert.equal(await clear.isDisabled(), true);
+  const download = page.waitForEvent('download');
+  await stats.getByRole('button', { name: 'Sicherung herunterladen', exact: true }).click();
+  assert.equal((await download).suggestedFilename(), 'practice-journal.json');
+  assert.equal(exported, 1);
+  assert.equal(cleared, 0);
+  page.once('dialog', dialog => dialog.dismiss());
+  await clear.click();
+  assert.equal(cleared, 0);
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/practice') && response.status() === 200);
+  page.once('dialog', dialog => dialog.accept());
+  await clear.click();
+  await saved;
+  assert.equal(cleared, 1);
+  assert.deepEqual(packets.map(packet => packet.events.map(event => event[2])), [[65], [65]]);
+  assert.notEqual(packets[0].id, packets[1].id);
+  assert.equal(packets[1].seq, 0);
+  assert.match(packets[1].generation, /^7c55/);
+});
 
 test('hosted takes capture real MIDI once and resume the chosen passage and settings', async t => {
   const page = await pageFor(t);
@@ -519,6 +753,245 @@ test('Weiterüben uses the readable primary button colors and wraps on a phone',
   await resume.hover();
   assert.deepEqual(await colors(resume), hoverColors);
   assert.equal(await resume.evaluate(button => button.scrollWidth <= button.clientWidth), true, 'long title must wrap inside the button');
+});
+
+test('hosted keys-only view can toggle cue fingering with the score hidden', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
+  await catalogue(page, [piece('probe', 'Probe')]);
+  await page.route('**/api/music/probe/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/music/probe/fingering', route => json(route, { digits: '23', reason: null }));
+  await page.goto(origin);
+  await tileButton(page, 'Probe').click();
+  await page.getByRole('button', { name: 'Notenblatt', exact: true }).click();
+  await page.locator('#pane-score').waitFor({ state: 'hidden' });
+  const toggle = page.getByRole('button', { name: 'Fingersatz', exact: true });
+  const digit = page.locator('#keyboard text[data-digit="65"]');
+  await toggle.click();
+  await digit.filter({ hasText: '2' }).waitFor();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  await toggle.click();
+  assert.equal(await digit.textContent(), '');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+});
+
+function handsMidi(right = 60, left = 48) {
+  const track = (name, first, next) => {
+    const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name), 0, 0x90, first, 80,
+      96, 0x80, first, 0, 0, 0x90, next, 80, 96, 0x80, next, 0, 0, 0xff, 0x2f, 0]);
+    return Buffer.concat([Buffer.from([77, 84, 114, 107, 0, 0, 0, body.length]), body]);
+  };
+  return Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96]),
+    track('Right Hand', right, right + 2), track('Left Hand', left, left - 2)]);
+}
+
+test('conflicting hand digits stay in the score and leave the shared cue key unnumbered', async t => {
+  const page = await pageFor(t);
+  await catalogue(page, [piece('unison', 'Probe')]);
+  await page.route('**/api/music/unison/file', route => midiFile(route, handsMidi(60, 60)));
+  await page.route('**/api/music/unison/fingering', route => json(route, { digits: '2413', reason: null }));
+  await page.goto(origin);
+  await tileButton(page, 'Probe').click();
+  await page.getByRole('button', { name: 'Fingersatz', exact: true }).click();
+  const right = page.locator('#score .fingering-number[data-note="0"]');
+  const left = page.locator('#score .fingering-number[data-note="1"]');
+  await right.filter({ hasText: '2' }).waitFor();
+  await left.filter({ hasText: '4' }).waitFor();
+  const targetKey = page.locator('#keyboard rect[data-pitch="60"].is-target');
+  const digit = page.locator('#keyboard text[data-digit="60"]');
+  await targetKey.waitFor();
+  assert.equal(await digit.textContent(), '', 'Wait cue must not silently choose one hand');
+  await page.getByRole('button', { name: 'Tempo', exact: true }).click();
+  await targetKey.waitFor();
+  assert.equal(await digit.textContent(), '', 'Tempo cue must not silently choose one hand');
+  await page.getByRole('button', { name: 'Rechts', exact: true }).click();
+  await digit.filter({ hasText: '2' }).waitFor();
+  await page.getByRole('button', { name: 'Beide', exact: true }).click();
+  assert.equal(await digit.textContent(), '');
+});
+
+async function realFingering(t, withOverlay = true) {
+  const { createServer } = await import('../server/server.mjs');
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-fingering-'));
+  const local = createServer({ dataDir, allowSetup: true });
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => local.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${local.address().port}/`;
+  const page = await pageFor(t);
+  const credentials = { username: 'Probe', key: randomUUID() };
+  assert.equal((await page.request.post(`${base}api/setup`, { data: credentials })).status(), 200);
+  const a = await page.request.post(`${base}api/music`, { multipart: {
+    file: { name: 'Probe A.mid', mimeType: 'audio/midi', buffer: handsMidi() },
+  } });
+  assert.equal(a.status(), 200);
+  const b = await page.request.post(`${base}api/music`, { multipart: {
+    file: { name: 'Probe B.mid', mimeType: 'audio/midi', buffer: handsMidi(67, 55) },
+  } });
+  assert.equal(b.status(), 200);
+  const url = `${base}api/music/${(await a.json()).id}/fingering`;
+  const toggle = page.getByRole('button', { name: 'Fingersatz', exact: true });
+  const scoreDigits = page.locator('#score .fingering-number');
+  const keyDigits = page.locator('#keyboard text[data-digit]:not(:empty)');
+  const firstDigit = scoreDigits.and(page.locator('[data-note="0"]'));
+  const open = async name => {
+    if (await back(page).isVisible()) await back(page).click();
+    await tileButton(page, name).first().click();
+    await currentTitle(page, name).waitFor();
+  };
+  const choose = async (finger, index = 0) => {
+    await scoreDigits.and(page.locator(`[data-note="${index}"]`)).click();
+    await page.getByRole('dialog', { name: 'Fingersatz für diese Note' })
+      .getByRole('button', { name: String(finger), exact: true }).click();
+  };
+  const nextSave = finger => page.waitForResponse(response => response.url() === url
+    && response.request().method() === 'POST' && response.request().postDataJSON().finger === finger);
+  const overrides = async () => {
+    const result = await page.request.get(url);
+    assert.equal(result.status(), 200);
+    return (await result.json()).overrides;
+  };
+  await page.goto(base);
+  await open('Probe A');
+  if (withOverlay) {
+    await toggle.click();
+    await firstDigit.waitFor();
+  }
+  return { page, base, credentials, url, toggle, scoreDigits, keyDigits, firstDigit, open, choose, nextSave, overrides };
+}
+
+for (const switchPiece of [false, true]) {
+  test(`a committed fingering reply cannot ${switchPiece ? 'paint a different score' : 'reopen a hidden overlay'}`, async t => {
+    const { page, url, toggle, scoreDigits, keyDigits, firstDigit, open, choose, nextSave, overrides } = await realFingering(t);
+    const committed = deferred(), release = deferred();
+    t.after(() => release.resolve());
+    await page.route(url, async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      const response = await route.fetch();
+      committed.resolve(response.status());
+      await release.promise;
+      await json(route, await response.json(), response.status());
+    });
+    await choose(4);
+    try {
+      assert.equal(await committed.promise, 200);
+      if (switchPiece) await open('Probe B');
+      else await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+      assert.equal(await scoreDigits.count(), 0);
+      const reply = nextSave(4);
+      release.resolve();
+      await (await reply).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+      assert.equal(await scoreDigits.count(), 0);
+      assert.equal(await keyDigits.count(), 0);
+      assert.deepEqual(await overrides(), { 0: 4 });
+      await open('Probe A');
+      await toggle.click();
+      await firstDigit.filter({ hasText: '4' }).waitFor();
+      assert.match(await firstDigit.getAttribute('class'), /is-custom/);
+    } finally { release.resolve(); }
+  });
+}
+
+test('a late suggestions response cannot overwrite a newer piece cache', { timeout: 10000 }, async t => {
+  const { page, url, toggle, firstDigit, open, choose } = await realFingering(t, false);
+  const captured = deferred(), release = deferred(), delivered = deferred();
+  t.after(() => release.resolve());
+  let reads = 0;
+  await page.route(url, async route => {
+    if (route.request().method() !== 'GET' || ++reads !== 1) return route.continue();
+    const response = await route.fetch();
+    const old = await response.json();
+    captured.resolve(old.overrides);
+    await release.promise;
+    await json(route, old, response.status());
+    delivered.resolve();
+  });
+  await toggle.click();
+  try {
+    assert.deepEqual(await captured.promise, {});
+    await open('Probe A');
+    await toggle.click();
+    await firstDigit.waitFor();
+    await choose(4);
+    await firstDigit.filter({ hasText: '4' }).waitFor();
+  } finally { release.resolve(); }
+  await delivered.promise;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await toggle.click();
+  await toggle.click();
+  assert.equal(await firstDigit.textContent(), '4');
+  assert.match(await firstDigit.getAttribute('class'), /is-custom/);
+  assert.equal(reads, 2);
+});
+
+test('newest choice wins for one note across catalogue reopen without blocking another note', { timeout: 10000 }, async t => {
+  const { page, url, toggle, firstDigit, open, choose, nextSave, overrides } = await realFingering(t);
+  const firstArrived = deferred(), releaseFirst = deferred();
+  t.after(() => releaseFirst.resolve());
+  const committed = [];
+  await page.route(url, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const { finger } = route.request().postDataJSON();
+    if (finger === 4) {
+      firstArrived.resolve();
+      await releaseFirst.promise;
+    }
+    const response = await route.fetch();
+    committed.push(finger);
+    await json(route, await response.json(), response.status());
+  });
+  const first = nextSave(4), latest = nextSave(5), independent = nextSave(3);
+  try {
+    await choose(4);
+    await firstArrived.promise;
+    await open('Probe A');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    await toggle.click();
+    await choose(5);
+    await choose(3, 1);
+    assert.equal((await independent).status(), 200, 'a different note is independently writable');
+  } finally { releaseFirst.resolve(); }
+  for (const reply of await Promise.all([first, latest])) {
+    assert.equal(reply.status(), 200);
+    await reply.finished();
+  }
+  assert.deepEqual(await overrides(), { 0: 5, 1: 3 });
+  assert.deepEqual(committed, [3, 4, 5]);
+  await firstDigit.filter({ hasText: '5' }).waitFor();
+  assert.match(await firstDigit.getAttribute('class'), /is-custom/);
+});
+
+test('a queued finger choice cannot be saved under a different account cookie', { timeout: 10000 }, async t => {
+  const { page, base, credentials, url, choose, nextSave, overrides } = await realFingering(t);
+  const committed = deferred(), release = deferred();
+  t.after(() => release.resolve());
+  await page.route(url, async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    if (route.request().postDataJSON().finger === 4) {
+      committed.resolve(response.status());
+      await release.promise;
+    }
+    await json(route, await response.json(), response.status());
+  });
+  const latest = nextSave(5);
+  try {
+    await choose(4);
+    assert.equal(await committed.promise, 200);
+    await choose(5);
+    const invitation = await page.request.post(`${base}api/admin/invites`, { data: {} });
+    assert.equal(invitation.status(), 200);
+    const key = (await invitation.json()).key;
+    assert.equal((await page.request.post(`${base}api/register`, { data: { username: 'Andere', key } })).status(), 200);
+  } finally { release.resolve(); }
+  assert.equal((await latest).status(), 401);
+  assert.deepEqual(await overrides(), {});
+  assert.equal((await page.request.post(`${base}api/login`, { data: credentials })).status(), 200);
+  assert.deepEqual(await overrides(), { 0: 4 });
 });
 
 test('hosted fingering is opt-in, follows both score views and reuses the piece result', async t => {
@@ -620,4 +1093,269 @@ test('practice journal presents days and pieces, not sessions, with an explicit 
   const download = page.waitForEvent('download');
   await journal.getByRole('link', { name: 'Übungsdaten exportieren (JSON)' }).click();
   assert.equal((await download).suggestedFilename(), 'uebungsdaten.json');
+});
+
+test('hosted diagnostics split escaped and multibyte events at the real HTTP limit', async t => {
+  const { createServer } = await import('../server/server.mjs');
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-diagnostics-browser-'));
+  const local = createServer({ dataDir, allowSetup: true });
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => local.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${local.address().port}/`;
+  const page = await pageFor(t);
+  const ownerKey = randomUUID();
+  const invite = await (async () => {
+    assert.equal((await page.request.post(`${base}api/setup`, { data: { username: 'Owner', key: ownerKey } })).status(), 200);
+    return (await (await page.request.post(`${base}api/admin/invites`, { data: {} })).json()).key;
+  })();
+  const { accountId } = await (await page.request.get(`${base}api/session`)).json();
+  assert.match(accountId, /^[a-f0-9]{32}$/);
+  await page.goto(base);
+  await page.getByRole('heading', { name: 'Katalog', level: 2 }).waitFor();
+  const url = `${base}api/diagnostics`;
+  const received = [], sizes = [];
+  const first = page.waitForResponse(response => response.url() === url && response.request().method() === 'POST');
+  const complete = deferred();
+  await page.route(url, async route => {
+    const request = route.request();
+    const body = request.postDataJSON();
+    const response = await route.fetch();
+    await route.fulfill({ response });
+    if (!response.ok()) return;
+    assert.equal(body.accountId, accountId);
+    sizes.push(request.postDataBuffer().length);
+    received.push(...body.events);
+    if (received.length >= 42) complete.resolve();
+  });
+  await page.evaluate(() => {
+    for (let i = 0; i < 42; i++) document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: {
+      type: 'error', message: `${i}: ${'鍵'.repeat(296)}`, detail: '界\\"\n'.repeat(240),
+    } }));
+  });
+  assert.equal((await first).status(), 200);
+  const allSaved = page.waitForResponse(async response => {
+    if (response.url() !== url || response.request().method() !== 'POST' || !response.ok()) return false;
+    return response.request().postDataJSON().events.at(-1).message.startsWith('41:');
+  }, { timeout: 8000 });
+  if (received.length < 42) await allSaved;
+  else void allSaved.catch(() => {});
+  await complete.promise;
+  assert.ok(sizes.length > 2 && sizes.every(bytes => bytes <= 16 * 1024));
+  assert.deepEqual(received.map(event => Number(event.message.split(':', 1)[0])), Array.from({ length: 42 }, (_, i) => i));
+  assert.equal((await (await page.request.get(url)).json()).events.length, 42);
+
+  // A cookie switch in another tab must not make this tab's queued event belong to the new account.
+  await page.unroute(url);
+  await page.clock.install();
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'error', message: 'old tab' } })));
+  assert.equal((await page.request.post(`${base}api/register`, { data: { username: 'SecondOwner', key: invite } })).status(), 200);
+  const stale = page.waitForResponse(response => response.url() === url && response.request().method() === 'POST');
+  await page.clock.fastForward(4100);
+  const rejection = await stale;
+  assert.equal(rejection.request().postDataJSON().accountId, accountId);
+  assert.equal(rejection.status(), 401);
+  assert.deepEqual(await (await page.request.get(url)).json(), { events: [] });
+});
+
+
+test('MIDI diagnostics log empty inventories and reconnection without duplicate callbacks', async t => {
+  const page = await pageFor(t);
+  await catalogue(page, [piece('ports', 'Anschlusstest')]);
+  await page.route('**/api/session', route => json(route, { ...activeSession, accountId: '4'.repeat(32) }));
+  await page.route('**/api/music/ports/file', route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/diagnostics', route => json(route, {}));
+  await page.addInitScript(() => {
+    const port = { id: 'key', name: 'Testpiano', state: 'connected', onmidimessage: null };
+    const access = { inputs: new Map() };
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+    window.testMidiInventory = connected => {
+      access.inputs = connected ? new Map([[port.id, port]]) : new Map();
+      access.onstatechange();
+    };
+  });
+  await page.clock.install();
+  await page.goto(origin);
+  await tileButton(page, 'Anschlusstest').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('Kein Keyboard', { exact: true }).waitFor();
+  await page.evaluate(() => {
+    for (const connected of [false, true, true, false, false, true]) window.testMidiInventory(connected);
+  });
+  const sent = page.waitForRequest(request => request.url().endsWith('/api/diagnostics') && request.method() === 'POST', { timeout: 1500 });
+  await page.clock.fastForward(4100);
+  const { events } = (await sent).postDataJSON();
+  assert.deepEqual(events.filter(event => event.type === 'midi-state').map(event => JSON.parse(event.detail)),
+    [[], ['Testpiano'], [], ['Testpiano']].map(ports => ({ ports, choice: 'all' })));
+});
+
+test('hosted score scrubbing at 390px keeps the bar through keyboard toggle and Start', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 }, hasTouch: true });
+  const id = 'scrub-fixture';
+  await catalogue(page, [piece(id, 'Wischtest')]);
+  await page.route(`**/api/music/${id}/file`, route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice', route => json(route, { ok: true }));
+  await page.goto(origin);
+  await tileButton(page, 'Wischtest').tap();
+  await currentTitle(page, 'Wischtest').waitFor();
+  await page.getByRole('button', { name: 'Tempo', exact: true }).tap();
+  const scroller = page.locator('.stream-pan');
+  await scroller.waitFor();
+  await page.waitForFunction(() => {
+    const node = document.querySelector('.stream-pan');
+    return node && node.scrollWidth > node.clientWidth;
+  });
+  await scroller.evaluate(node => {
+    node.scrollLeft += 900;
+    node.dispatchEvent(new Event('scroll'));
+  });
+  await page.waitForFunction(() => Number(document.getElementById('bar-number').value) > 1);
+  await page.waitForFunction(() => !document.getElementById('hint').textContent.includes('Position in der Notenzeile wählen'));
+  const time = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  const scrubbed = await page.locator('#bar-number').inputValue();
+  const elapsed = await page.locator('#progress').evaluate(node => node.value);
+  await page.locator('#toggle-keys').tap();
+  assert.equal(await page.locator('#keyboard').isVisible(), false);
+  await page.getByRole('button', { name: 'Start', exact: true }).tap();
+  assert.equal(await page.locator('#bar-number').inputValue(), scrubbed);
+  assert.equal(await page.locator('#progress').evaluate(node => node.value), elapsed);
+});
+
+test('pausing silent Tempo saves the exact time between animation frames', async t => {
+  const page = await pageFor(t);
+  const id = 'tempo-fixture', written = [];
+  await catalogue(page, [piece(id, 'Tempotest')]);
+  await page.route(`**/api/music/${id}/file`, route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice', route => {
+    written.push(route.request().postDataJSON());
+    return json(route, { ok: true });
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Tempotest').click();
+  await page.getByRole('button', { name: 'Tempo', exact: true }).click();
+  const time = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.clock.runFor(251);
+  const lastFrame = await page.locator('#progress').evaluate(node => node.value);
+  assert.ok(lastFrame > 0 && lastFrame < 251, `pause between frames, last frame at ${lastFrame} ms`);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/practice') && response.request().method() === 'POST');
+  await back(page).click();
+  assert.equal((await saved).status(), 200);
+  assert.equal(written.at(-1).state.positionMs, 251);
+  assert.deepEqual(written.at(-1).events, []);
+});
+
+test('returning to the catalogue samples running silent Tempo without changing the displayed frame', async t => {
+  const page = await pageFor(t);
+  const id = 'tempo-return', written = [];
+  await catalogue(page, [piece(id, 'Tempotest')]);
+  await page.route(`**/api/music/${id}/file`, route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice', route => {
+    written.push(route.request().postDataJSON());
+    return json(route, { ok: true });
+  });
+  await page.goto(origin);
+  await tileButton(page, 'Tempotest').click();
+  await page.getByRole('button', { name: 'Tempo', exact: true }).click();
+  const time = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.clock.runFor(251);
+  const lastFrame = await page.locator('#progress').evaluate(node => node.value);
+  assert.ok(lastFrame > 0 && lastFrame < 251);
+  await page.evaluate(() => {
+    window.checkpointFrames = [];
+    document.addEventListener('piano:checkpoint', () => window.checkpointFrames.push(document.getElementById('progress').value));
+  });
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/practice') && response.request().method() === 'POST');
+  await back(page).click();
+  assert.equal((await saved).status(), 200);
+  assert.equal(written.at(-1).state.positionMs, 251);
+  assert.deepEqual(await page.evaluate(() => window.checkpointFrames), [lastFrame]);
+});
+
+test('opening a score or listening to its reference does not stage a checkpoint on return', async t => {
+  const page = await pageFor(t);
+  const id = 'reference-fixture';
+  await catalogue(page, [piece(id, 'Hörtest')]);
+  await page.route(`**/api/music/${id}/file`, route => midiFile(route, midi(65)));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice', route => json(route, { ok: true }));
+  await page.goto(origin);
+  await page.evaluate(() => {
+    window.checkpoints = [];
+    document.addEventListener('piano:checkpoint', event => window.checkpoints.push(event.detail));
+  });
+  for (const reference of [false, true]) {
+    await tileButton(page, 'Hörtest').click();
+    await currentTitle(page, 'Hörtest').waitFor();
+    if (reference) {
+      await page.getByRole('button', { name: 'Anhören', exact: true }).click();
+      await page.getByRole('button', { name: 'Anhören stoppen', exact: true }).waitFor();
+    }
+    await back(page).click();
+    await tileButton(page, 'Hörtest').waitFor();
+  }
+  assert.deepEqual(await page.evaluate(() => window.checkpoints), []);
+});
+
+test('real loopback resumes after a timer-confirmed early attack without further MIDI', async t => {
+  const { createServer } = await import('../server/server.mjs');
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-wait-resume-'));
+  const local = createServer({ dataDir, allowSetup: true });
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => { local.close(resolve); local.closeAllConnections(); });
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${local.address().port}/`;
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
+  await fakeKeyboard(page);
+  assert.equal((await page.request.get(`${base}api/health`)).status(), 200);
+  const response = await page.goto(base);
+  assert.match(await response.text(), /<html\b[^>]*\bdata-hosted="1"/);
+  await page.getByLabel('Benutzername').fill('WaitTest');
+  await page.getByLabel('Schlüssel', { exact: true }).fill(randomUUID());
+  await page.getByRole('button', { name: 'Admin-Konto anlegen' }).click();
+  const threeNotes = midi(65);
+  const tail = Buffer.from([0x83, 0x00, 0x90, 69, 80, 48, 0x80, 69, 0]);
+  const fixture = Buffer.concat([threeNotes.subarray(0, -4), tail, threeNotes.subarray(-4)]);
+  fixture.writeUInt32BE(fixture.length - 22, 18);
+  await page.locator('.screen input[type=file]').setInputFiles({ name: 'Einsatz.mid', mimeType: 'audio/midi', buffer: fixture });
+  await tileButton(page, 'Einsatz').click();
+  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
+  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  const time = new Date();
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  await page.getByRole('button', { name: 'Im Takt', exact: true }).click();
+  await page.evaluate(() => {
+    window.testMidi([0x90, 65, 80]);
+    window.testMidi([0x80, 65, 0]);
+  });
+  // The G4 cue is at 10000 ms. Its attack is accepted by the timer, not another MIDI message.
+  await page.clock.fastForward(9950);
+  await page.evaluate(() => window.testMidi([0x90, 67, 80]));
+  assert.match(await page.locator('#last').textContent(), /wartet auf den Einsatz/);
+  assert.equal(await page.locator('#count').textContent(), '1 / 3');
+  await page.clock.runFor(90);
+  assert.equal(await page.locator('#count').textContent(), '2 / 3', await page.locator('#hint').textContent());
+  const saved = page.waitForResponse(response => response.url() === `${base}api/practice` && response.request().method() === 'POST');
+  await back(page).click();
+  assert.equal((await saved).status(), 200);
+  await page.getByRole('button', { name: /Weiterüben.*Einsatz/ }).click();
+  await currentTitle(page, 'Einsatz').waitFor();
+  assert.equal(await page.locator('#key-names').textContent(), 'A4');
 });

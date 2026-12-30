@@ -7,11 +7,12 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicWrite, fileInfo, JsonStore, sameFile, serialQueue } from './store.mjs';
-import { changeAccounts, createAccountStore, inspectAccounts, isHash, isObject, newAccountId, own, validName } from './accounts.mjs';
+import { changeAccounts, createAccountStore, inspectAccounts, isAccountId, isHash, isObject, newAccountId, own, validName } from './accounts.mjs';
 import { AUDIO_LIMIT, compactPlays, createMedia, RequestError, validatePlays } from './media.mjs';
 import { parseMultipart } from './multipart.mjs';
 import { createPractice, PRACTICE_JSON_LIMIT } from './practice.mjs';
 import { createDiagnostics, DIAGNOSTIC_JSON_LIMIT } from './diagnostics.mjs';
+import { createRetiredAccounts } from './retired-accounts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SESSION_MS = 30 * 24 * 3600 * 1000;
@@ -135,6 +136,21 @@ export function createServer(options = {}) {
   const fingers = new JsonStore(path.join(dataDir, 'fingers.json'), {}, validateFingers);
   const practice = createPractice(dataDir);
   const diagnostics = createDiagnostics(dataDir, options.diagnosticsCapBytes);
+  const retired = createRetiredAccounts(dataDir, {
+    archiveExtra: async (id, target) => {
+      try {
+        await fingers.assertAvailable();
+        const current = await fingers.load();
+        if (!own(current, id)) return true;
+        await atomicWrite(path.join(target, 'fingers.json'), JSON.stringify({ [id]: current[id] }));
+        await fingers.update(draft => { delete draft[id]; });
+        return true;
+      } catch {
+        console.warn('Personal finger overrides could not be archived.');
+        return false;
+      }
+    },
+  });
   const feedbackFile = path.join(dataDir, 'feedback.md');
   const secretFile = path.join(dataDir, 'session.key');
   const publicOrigin = explicitOrigin(options.publicOrigin ?? process.env.PUBLIC_ORIGIN);
@@ -149,9 +165,16 @@ export function createServer(options = {}) {
   let uploads = 0;
   let practiceRequests = 0;
 
+  // Finger overrides are optional and must never be replaced with an empty
+  // store on error. Keep failures local to the routes that use them.
+  async function withFingers(run) {
+    try { return await run(); }
+    catch { throw new RequestError(503, 'Persönlicher Fingersatz ist nicht verfügbar.'); }
+  }
+
   const ready = (async () => {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
-    const [upgrade, catalogue, history] = await Promise.all([inspectAccounts(accounts, dataDir), media.load(), plays.load(), fingers.load()]);
+    const [upgrade, catalogue, history] = await Promise.all([inspectAccounts(accounts, dataDir), media.load(), plays.load()]);
     const initialized = Object.keys(upgrade.data.users).length > 0;
     if (!initialized && (catalogue.length || history.length || await fileInfo(feedbackFile))) {
       throw new Error('Account state is missing for existing site data.');
@@ -165,6 +188,7 @@ export function createServer(options = {}) {
       for (const name of Object.keys(draft)) delete draft[name];
       Object.assign(draft, upgrade.data);
     });
+    if (initialized) await retired.recover(upgrade.data.users);
     return signingKey;
   })().catch(() => {
     console.error('Persistent state could not be initialized.');
@@ -194,7 +218,7 @@ export function createServer(options = {}) {
       }
       if (!(await signingKeyAvailable(boot)) || !(await fileInfo(pageFile))) return false;
       await access(pageFile, constants.R_OK);
-      await Promise.all([accounts.assertAvailable(), media.assertAvailable(), plays.assertAvailable(), practice.assertAvailable(), fingers.assertAvailable()]);
+      await Promise.all([accounts.assertAvailable(), media.assertAvailable(), plays.assertAvailable(), practice.assertAvailable()]);
       if (await fileInfo(feedbackFile)) await access(feedbackFile, constants.R_OK | constants.W_OK);
       return true;
     } catch { return false; }
@@ -339,15 +363,18 @@ export function createServer(options = {}) {
     }
     if (action === 'users' && route.length === 4 && method === 'DELETE') {
       const name = routeName(route[3]);
-      await change(({ users }) => {
+      const id = await change(async ({ users }) => {
         const record = own(users, name);
         if (!record) throw noTargetUser();
         if (record.role === 'admin' && !Object.entries(users).some(([other, account]) => other !== name && account.role === 'admin')) {
           throw new RequestError(409, 'Der letzte Admin kann nicht gelöscht werden.');
         }
+        // A restart can finish the move if the process stops after revocation.
+        await retired.mark(record.id);
         delete users[name];
+        return record.id;
       });
-      return sendJson(res, 200, {});
+      return await retired.archive(id) ? sendJson(res, 200, {}) : sendJson(res, 202, { archivePending: true });
     }
     throw new RequestError(404, 'Unbekannte Adresse.');
   }
@@ -361,7 +388,8 @@ export function createServer(options = {}) {
         await accounts.assertAvailable();
         const user = await currentUser(req);
         const setup = allowSetup && !Object.keys((await readAccounts()).users).length;
-        return sendJson(res, 200, { mode: 'hosted', setup, authed: !!user, username: user?.username ?? null, role: user?.role ?? null });
+        return sendJson(res, 200, { mode: 'hosted', setup, authed: !!user, username: user?.username ?? null, role: user?.role ?? null,
+          ...(user && { accountId: user.id }) });
       }
       if (step === 'setup' && method === 'POST') {
         if (Object.keys((await readAccounts()).users).length) throw noSetup();
@@ -418,6 +446,7 @@ export function createServer(options = {}) {
       assertCurrent((await readAccounts()).users, user);
     };
     await authorize();
+    const personal = operation => retired.use(user.id, authorize, operation);
 
     if (step === 'music') {
       if (route.length === 2 && method === 'GET') return sendJson(res, 200, (await media.load()).map(entry => media.view(entry, user)));
@@ -426,11 +455,17 @@ export function createServer(options = {}) {
       if (route.length === 4 && route[3] === 'fingering' && method === 'GET') {
         const value = await media.fingering(route[2]);
         await authorize();
-        const overrides = (await fingers.load())[user.id]?.[route[2]] ?? {};
-        return sendJson(res, 200, { ...value, overrides });
+        const overrides = await personal(() => withFingers(async () => {
+          await fingers.assertAvailable();
+          return (await fingers.load())[user.id]?.[route[2]] ?? {};
+        }));
+        return sendJson(res, 200, { ...value, overrides, account: user.id });
       }
       if (route.length === 4 && route[3] === 'fingering' && method === 'POST') {
-        const { index, finger } = await readJson(req);
+        const { index, finger, account } = await readJson(req);
+        // A queued choice belongs to the account that fetched the digits,
+        // even if another tab changes the signed-in cookie before it is sent.
+        if (account !== undefined && account !== user.id) throw noUser();
         if (!Number.isInteger(index) || index < 0
           || (finger !== null && !(Number.isInteger(finger) && finger >= 1 && finger <= 5))) {
           throw new RequestError(400, 'Fingersatz-Angaben sind ungültig.');
@@ -440,21 +475,23 @@ export function createServer(options = {}) {
           throw new RequestError(400, 'An dieser Stelle gibt es keinen Fingersatz.');
         }
         await authorize();
-        await fingers.update(draft => {
+        await personal(() => withFingers(() => fingers.update(draft => {
           const mine = draft[user.id] ??= {};
           const piece = mine[route[2]] ??= {};
           if (finger === null) delete piece[index];
           else piece[index] = finger;
           if (!Object.keys(piece).length) delete mine[route[2]];
-        });
+        })));
         return sendJson(res, 200, {});
       }
       if (route.length === 3 && method === 'DELETE') {
         await media.remove(route[2], user, authorize);
         // Personal finger overrides die with their piece.
-        if (Object.values(await fingers.load()).some(mine => own(mine, route[2]))) {
-          await fingers.update(draft => { for (const mine of Object.values(draft)) delete mine[route[2]]; });
-        }
+        try {
+          if (Object.values(await fingers.load()).some(mine => own(mine, route[2]))) {
+            await personal(() => fingers.update(draft => { for (const mine of Object.values(draft)) delete mine[route[2]]; }));
+          }
+        } catch { console.warn('Personal fingering could not be cleaned up after deleting a piece.'); }
         return sendJson(res, 200, {});
       }
     }
@@ -478,25 +515,36 @@ export function createServer(options = {}) {
       if (practiceRequests >= MAX_PRACTICE_REQUESTS) throw new RequestError(503, 'Zu viele gleichzeitige Übungsanfragen.');
       practiceRequests++;
       try {
+        const bindAccount = accountId => {
+          if (accountId !== user.id) throw Object.assign(new RequestError(409,
+            'Übungsdaten gehören nicht zur aktuellen Anmeldung. Bitte lade die Seite neu.'), { reason: 'practice_reload' });
+        };
         if (route.length === 2 && method === 'POST') {
-          const { account, ...batch } = await readJson(req, PRACTICE_JSON_LIMIT);
-          // A previous tab can retry after another account has signed in on this origin.
-          if (account !== undefined && account !== user.username) throw noUser();
-          await practice.save(user.id, batch, media.load, authorize);
+          const { accountId, generation, ...batch } = await readJson(req, PRACTICE_JSON_LIMIT);
+          // A previous tab may retry after a different account has signed in,
+          // including a replacement account with the same username.
+          bindAccount(accountId);
+          await personal(() => practice.save(user.id, batch, generation, media.load, authorize));
           return sendJson(res, 200, {});
+        }
+        if (route.length === 3 && route[2] === 'clear' && method === 'POST') {
+          const { accountId, revision } = await readJson(req);
+          bindAccount(accountId);
+          return sendJson(res, 200, await personal(() => practice.clear(user.id, revision, authorize)));
         }
         if (route.length === 3 && method === 'GET') {
           if (route[2] === 'resume' || route[2] === 'stats') {
-            const value = route[2] === 'resume' ? await practice.resume(user.id, media.load) : await practice.stats(user.id, query.getAll('tz'));
+            const value = await personal(() => route[2] === 'resume' ? practice.resume(user.id, media.load) : practice.stats(user.id, query.getAll('tz')));
             await authorize();
             return sendJson(res, 200, value);
           }
           if (route[2] === 'export') {
-            const json = await practice.exportJson(user.id);
+            if (req.headers['x-practice-account'] !== undefined) bindAccount(req.headers['x-practice-account']);
+            const { json, revision } = await personal(() => practice.exportJson(user.id));
             await authorize();
             return send(res, 200, json, {
               'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store',
-              'Content-Disposition': 'attachment; filename="practice-journal.json"',
+              'Content-Disposition': 'attachment; filename="practice-journal.json"', ETag: revision,
             });
           }
         }
@@ -510,14 +558,16 @@ export function createServer(options = {}) {
 
     if (step === 'diagnostics' && route.length === 2) {
       if (method === 'POST') {
-        const { events } = await readJson(req, DIAGNOSTIC_JSON_LIMIT);
-        await diagnostics.record(user.id, events);
-        await authorize();
+        const { accountId, events } = await readJson(req, DIAGNOSTIC_JSON_LIMIT);
+        if (!isAccountId(accountId)) throw new RequestError(400, 'Ungültige Diagnosedaten.');
+        if (accountId !== user.id) throw noUser();
+        await personal(() => diagnostics.record(user.id, events, authorize));
         return sendJson(res, 200, {});
       }
       if (method === 'GET') {
+        const value = await personal(() => diagnostics.read(user.id));
         await authorize();
-        return sendJson(res, 200, await diagnostics.read(user.id));
+        return sendJson(res, 200, value);
       }
     }
 
@@ -567,7 +617,8 @@ export function createServer(options = {}) {
       const status = error instanceof RequestError ? error.status : 500;
       const message = error instanceof RequestError ? error.message : 'Unerwarteter Fehler.';
       if (status === 500) console.error('Request failed.', error.code ?? 'internal');
-      if (!res.headersSent) sendJson(res, status, { error: message }, req.complete ? {} : { Connection: 'close' });
+      const body = { error: message, ...(error instanceof RequestError && error.reason && { code: error.reason }) };
+      if (!res.headersSent) sendJson(res, status, body, req.complete ? {} : { Connection: 'close' });
       else res.destroy();
     }
   });

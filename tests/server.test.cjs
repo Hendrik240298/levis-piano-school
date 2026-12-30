@@ -412,6 +412,55 @@ test('personal finger overrides are validated, merged per account and restart-sa
   } finally { await server.stop(); }
 });
 
+test('damaged finger overrides are unavailable without blocking hosted practice', async () => {
+  let server = await startServer();
+  const file = path.join(server.dataDir, 'fingers.json');
+  try {
+    let user = await setup(server.base);
+    const track = (name, pitch) => {
+      const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name), 0, 0x90, pitch, 80,
+        96, 0x80, pitch, 0, 0, 0x90, pitch + 2, 80, 96, 0x80, pitch + 2, 0, 0, 0xff, 0x2f, 0]);
+      return Buffer.concat([Buffer.from([77, 84, 114, 107, 0, 0, 0, body.length]), body]);
+    };
+    const labelled = Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96]),
+      track('Right Hand', 60), track('Left Hand', 48)]);
+    const piece = await upload(user, 'Probe.mid', labelled);
+    const url = `/api/music/${piece.id}`;
+    const fingering = `${url}/fingering`;
+    assert.equal((await user.call('POST', fingering, { json: { index: 0, finger: 4 } })).status, 200);
+    const cookie = user.cookie;
+    const damaged = '{"incomplete":';
+    await server.stop({ keep: true });
+    writeFileSync(file, damaged);
+    server = await startServer({ dataDir: server.dataDir, allowSetup: false });
+    user = client(server.base);
+    user.cookie = cookie;
+
+    const health = await user.call('GET', '/api/health');
+    assert.equal(health.status, 200, 'optional override storage must not block readiness');
+    assert.deepEqual(await health.json(), { ok: true });
+    assert.equal((await (await user.call('GET', '/api/session')).json()).authed, true);
+    assert.equal((await user.call('GET', '/api/music')).status, 200);
+    const download = await user.call('GET', `${url}/file`);
+    assert.equal(download.status, 200);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), labelled);
+    assert.equal((await user.call('POST', '/api/plays', { json: { id: piece.id } })).status, 200);
+    const take = practiceTake(piece.id, {
+      state: { bar: 1, positionMs: 0, loop: null, hand: 'both', mode: 'wait', pace: 'free', rate: 1 },
+    });
+    assert.equal((await postPractice(user, take)).status, 200);
+    assert.equal((await getPractice(user, 'resume')).items[0].pieceId, piece.id);
+    for (const [method, options] of [['GET'], ['POST', { json: { index: 0, finger: 5 } }]]) {
+      const response = await user.call(method, fingering, options);
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /Fingersatz.*nicht verfügbar/);
+    }
+    assert.equal((await user.call('DELETE', url)).status, 200, 'best-effort override cleanup cannot fail an already committed deletion');
+    assert.deepEqual(await (await user.call('GET', '/api/music')).json(), []);
+    assert.equal(readFileSync(file, 'utf8'), damaged, 'preserve damaged storage exactly');
+  } finally { await server.stop(); }
+});
+
 test('alpha files migrate automatically with existing cookies, invites and catalogue intact', async () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'levis-alpha-'));
   const put = (file, value) => writeFileSync(path.join(dataDir, file), JSON.stringify(value));
@@ -667,6 +716,31 @@ test('multipart parser keeps tricky filenames intact', async () => {
 });
 
 const PRACTICE = '/api/practice';
+
+test('practice writes are bound to the original immutable account, not its name', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const admin = await setup(base);
+    const pupil = await register(base, 'Levi', await invite(admin));
+    const session = async user => (await user.call('GET', '/api/session')).json();
+    const original = (await session(pupil)).accountId;
+    assert.match(original, /^[0-9a-f]{32}$/);
+    assert.notEqual((await session(admin)).accountId, original);
+    assert.equal(Object.hasOwn(await session(client(base)), 'accountId'), false);
+    const piece = await upload(admin);
+    const take = practiceTake(piece.id, { events: [[0, 0x90, 60, 90, 2, 'wrong', null]] });
+    const legacy = await pupil.call('POST', PRACTICE, { json: { ...take, account: 'Levi' } });
+    assert.equal(legacy.status, 409);
+    assert.equal((await legacy.json()).code, 'practice_reload');
+    assert.equal((await pupil.call('POST', PRACTICE, { json: { ...take, accountId: original } })).status, 200);
+    assert.equal((await admin.call('DELETE', '/api/admin/users/Levi')).status, 200);
+    const replacement = await register(base, 'Levi', await invite(admin));
+    assert.notEqual((await session(replacement)).accountId, original);
+    assert.equal((await replacement.call('POST', PRACTICE, { json: { ...take, accountId: original } })).status, 409);
+    assert.deepEqual((await getPractice(replacement, 'export')).takes, []);
+  } finally { await stop(); }
+});
+
 function practiceTake(pieceId, overrides = {}) {
   return {
     id: randomUUID(), pieceId, startedAt: Date.parse('2026-03-01T22:59:55.000Z'), seq: 0,
@@ -674,7 +748,10 @@ function practiceTake(pieceId, overrides = {}) {
     events: [], ...overrides,
   };
 }
-function postPractice(user, json) { return user.call('POST', PRACTICE, { json }); }
+async function postPractice(user, json) {
+  user.practiceAccountId ??= (await (await user.call('GET', '/api/session')).json()).accountId;
+  return user.call('POST', PRACTICE, { json: { accountId: user.practiceAccountId, ...json } });
+}
 async function getPractice(user, suffix) {
   const response = await user.call('GET', `${PRACTICE}/${suffix}`);
   assert.equal(response.status, 200);
@@ -711,6 +788,39 @@ test('practice resume restores the newest session after retries and restart', as
     assert.equal((await postPractice(restarted, append)).status, 200);
     assert.deepEqual(await getPractice(restarted, 'resume'), previous);
   } finally { await server.stop(); }
+});
+
+test('resume orders different pieces by checkpoint time, even when an older packet commits later', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const user = await setup(base);
+    const first = await upload(user, 'First.mid');
+    const second = await upload(user, 'Second.mid');
+    const earlier = practiceTake(first.id, { events: [[0, 0x90, 60, 90, 2, 'advance', null]] });
+    const later = practiceTake(second.id, { startedAt: earlier.startedAt - 100, checkpointMs: 1000 });
+    assert.equal((await postPractice(user, earlier)).status, 200);
+    assert.equal((await postPractice(user, later)).status, 200);
+    assert.equal((await postPractice(user, { ...earlier, seq: 1, events: [[200, 0x80, 60, 0, 2, null, null]] })).status, 200);
+    assert.deepEqual((await getPractice(user, 'resume')).items.map(({ pieceId, updatedAt }) => [pieceId, updatedAt]),
+      [[second.id, later.startedAt + 1000], [first.id, earlier.startedAt + 200]]);
+  } finally { await stop(); }
+});
+
+test('practice preserves all 128 expected pitches and rejects out-of-range values and counts', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const user = await setup(base);
+    const piece = await upload(user);
+    const expected = Array.from({ length: 128 }, (_, pitch) => pitch).join(',');
+    const batch = value => practiceTake(piece.id, { events: [[0, 0x90, 60, 90, 2, 'waiting', 1250, value]] });
+    const valid = batch(expected);
+    assert.equal((await postPractice(user, valid)).status, 200);
+    assert.equal((await postPractice(user, valid)).status, 200);
+    assert.equal((await postPractice(user, batch(`${expected},127`))).status, 400);
+    assert.equal((await postPractice(user, batch('60,128'))).status, 400);
+    assert.equal((await postPractice(user, batch('999'))).status, 400);
+    assert.deepEqual((await getPractice(user, 'export')).takes.map(take => take.events), [valid.events]);
+  } finally { await stop(); }
 });
 
 test('practice stats aggregate onsets by piece and split active time across local midnight', async () => {
@@ -794,7 +904,7 @@ test('practice validation rejects sequence gaps, mismatched identities and inval
     const on = [100, 0x9a, 60, 90, 2, 'wrong', null];
     const take = practiceTake(piece.id, { events: [on] });
     assert.equal((await postPractice(client(base), take)).status, 401);
-    assert.equal((await postPractice(user, { ...take, account: 'OtherUser' })).status, 401);
+    assert.equal((await postPractice(user, { ...take, accountId: 'do-not-accept' })).status, 409);
     assert.equal((await user.call('POST', PRACTICE, { json: take, headers: { origin: 'https://other.example.invalid' } })).status, 403);
     assert.equal((await user.call('POST', PRACTICE, { body: '{}', headers: { 'content-type': 'text/plain' } })).status, 415);
     assert.equal((await user.call('POST', PRACTICE, { body: Buffer.alloc(128 * 1024 + 1, 0x20), headers: { 'content-type': 'application/json' } })).status, 413);
@@ -803,7 +913,7 @@ test('practice validation rejects sequence gaps, mismatched identities and inval
     assert.equal((await postPractice(user, { ...take, seq: 1 })).status, 409);
     for (const patch of [
       { id: '../../bad' }, { id: `${take.id}\n` }, { pieceId: `${piece.id}\n` }, { startedAt: -1 }, { seq: 0.5 },
-      { accountId: 'do-not-accept' }, { state: { ...take.state, bar: 0 } }, { state: { ...take.state, loop: [4, 2] } },
+      { state: { ...take.state, bar: 0 } }, { state: { ...take.state, loop: [4, 2] } },
       { state: { ...take.state, rate: 0.9 } }, { state: { ...take.state, hand: 'middle' } }, { state: { ...take.state, positionMs: -1 } },
       { events: [[100, 0xf0, 60, 1, 2, null, null]] }, { events: [[100, 0x90, 128, 1, 2, null, null]] },
       { events: [[100, 0x90, 60, 1, 2, 'unknown', null]] }, { events: [[100, 0xb0, 7, 127, 2, null, null]] },
@@ -816,7 +926,7 @@ test('practice validation rejects sequence gaps, mismatched identities and inval
       assert.equal((await postPractice(user, { ...take, ...patch })).status, 400, Object.keys(patch).join('/'));
     }
     assert.deepEqual((await getPractice(user, 'export')).takes, []);
-    assert.equal((await postPractice(user, { ...take, account: 'Admin' })).status, 200);
+    assert.equal((await postPractice(user, take)).status, 200);
     assert.equal((await postPractice(user, { ...take, pieceId: otherPiece.id })).status, 409);
     assert.equal((await postPractice(user, { ...take, startedAt: take.startedAt + 1 })).status, 409);
     assert.equal((await postPractice(user, { ...take, state: { ...take.state, bar: 3 } })).status, 409);
@@ -834,10 +944,41 @@ test('practice validation rejects sequence gaps, mismatched identities and inval
   } finally { await stop(); }
 });
 
+const DIAGNOSTICS = '/api/diagnostics';
+async function sessionAccount(user) {
+  const response = await user.call('GET', '/api/session');
+  assert.equal(response.status, 200);
+  const { accountId } = await response.json();
+  assert.match(accountId, /^[a-f0-9]{32}$/);
+  return accountId;
+}
+const postDiagnostics = (user, accountId, events) => user.call('POST', DIAGNOSTICS, { json: { accountId, events } });
+
+test('diagnostics require the authenticated immutable account ID', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const admin = await setup(base);
+    const original = await register(base, 'SameName', await invite(admin));
+    const originalId = await sessionAccount(original);
+    const events = [{ type: 'error', message: 'first account' }];
+    assert.equal((await postDiagnostics(original, originalId, events)).status, 200);
+    assert.equal((await postDiagnostics(admin, originalId, events)).status, 401);
+    assert.equal((await admin.call('DELETE', '/api/admin/users/SameName')).status, 200);
+    const replacement = await register(base, 'SameName', await invite(admin));
+    const replacementId = await sessionAccount(replacement);
+    assert.notEqual(replacementId, originalId);
+    assert.equal((await postDiagnostics(replacement, originalId, events)).status, 401);
+    assert.equal((await postDiagnostics(replacement, undefined, events)).status, 400);
+    assert.deepEqual(await (await replacement.call('GET', DIAGNOSTICS)).json(), { events: [] });
+    assert.equal((await postDiagnostics(replacement, replacementId, [{ type: 'audio' }])).status, 200);
+  } finally { await stop(); }
+});
+
 test('diagnostics are validated, capped, private per account and survive restarts', async () => {
   let server = await startServer({ diagnosticsCapBytes: 2048 });
   try {
     const user = await setup(server.base);
+    const accountId = await sessionAccount(user);
     assert.equal((await client(server.base).call('POST', '/api/diagnostics', { json: { events: [{ type: 'error', message: 'x' }] } })).status, 401);
     for (const body of [
       {}, { events: [] }, { events: 'x' }, { events: [{ type: 'unknown' }] },
@@ -845,10 +986,10 @@ test('diagnostics are validated, capped, private per account and survive restart
       { events: [{ type: 'error', detail: 'x'.repeat(1001) }] },
       { events: Array.from({ length: 33 }, () => ({ type: 'error' })) },
     ]) {
-      assert.equal((await user.call('POST', '/api/diagnostics', { json: body })).status, 400, JSON.stringify(body).slice(0, 60));
+      assert.equal((await user.call('POST', DIAGNOSTICS, { json: { accountId, ...body } })).status, 400, JSON.stringify(body).slice(0, 60));
     }
     const batch = type => ({ type, message: `m-${type}`, detail: '{"p":1}' });
-    assert.equal((await user.call('POST', '/api/diagnostics', { json: { events: [batch('error'), batch('midi-state')] } })).status, 200);
+    assert.equal((await postDiagnostics(user, accountId, [batch('error'), batch('midi-state')])).status, 200);
     const own = await (await user.call('GET', '/api/diagnostics')).json();
     assert.deepEqual(own.events.map(event => [event.type, event.message, event.detail]),
       [['error', 'm-error', '{"p":1}'], ['midi-state', 'm-midi-state', '{"p":1}']]);
@@ -856,10 +997,10 @@ test('diagnostics are validated, capped, private per account and survive restart
     assert.deepEqual((await (await other.call('GET', '/api/diagnostics')).json()).events, []);
     // Fill past the 2 KiB cap: the oldest lines are dropped, the account stays bounded.
     for (let round = 0; round < 6; round++) {
-      assert.equal((await user.call('POST', '/api/diagnostics', { json: { events: [
+      assert.equal((await postDiagnostics(user, accountId, [
         { type: 'error', message: `fill-${round}-${'y'.repeat(280)}` },
         { type: 'error', message: `round-${round}-${'x'.repeat(280)}` },
-      ] } })).status, 200);
+      ])).status, 200);
     }
     let trimmed = await (await user.call('GET', '/api/diagnostics')).json();
     assert.ok(trimmed.events.length < 8, `expected trimming, got ${trimmed.events.length} events`);
@@ -871,6 +1012,176 @@ test('diagnostics are validated, capped, private per account and survive restart
     after.cookie = cookie;
     const persisted = await (await after.call('GET', '/api/diagnostics')).json();
     assert.ok(persisted.events.at(-1).message.startsWith('round-5'));
+  } finally { await server.stop(); }
+});
+
+test('diagnostic storage counts UTF-8 bytes and the final newline at the exact cap', async () => {
+  const at = '2026-03-01T22:59:55.000Z';
+  const earlier = { at, type: 'error', message: '鍵'.repeat(12), detail: '第一' };
+  const latest = { at, type: 'error', message: '鍵'.repeat(12), detail: '第二' };
+  const line = event => `${JSON.stringify(event)}\n`;
+  const diagnosticsCapBytes = Buffer.byteLength(line(earlier) + line(latest)) - 1;
+  const { base, dataDir, stop } = await startServer({ diagnosticsCapBytes });
+  try {
+    const user = await setup(base);
+    const accountId = await sessionAccount(user);
+    const logfile = path.join(dataDir, 'diagnostics', `${accountId}.jsonl`);
+    await postDiagnostics(user, accountId, [earlier]);
+    assert.equal((await postDiagnostics(user, accountId, [latest])).status, 200);
+    assert.equal(readFileSync(logfile, 'utf8'), line(latest));
+    assert.equal((await postDiagnostics(user, accountId, [earlier, latest])).status, 200);
+    assert.equal(readFileSync(logfile, 'utf8'), line(latest), 'an oversized incoming batch is trimmed too');
+    const exact = { ...latest, detail: `${latest.detail}${'x'.repeat(diagnosticsCapBytes - Buffer.byteLength(line(latest)))}` };
+    assert.equal((await postDiagnostics(user, accountId, [exact])).status, 200);
+    assert.equal(readFileSync(logfile).length, diagnosticsCapBytes, 'an exactly fitting event is retained');
+    assert.equal((await postDiagnostics(user, accountId, [{ ...exact, detail: `${exact.detail}x` }])).status, 200);
+    assert.equal(readFileSync(logfile, 'utf8'), line(exact), 'one nonfitting event does not evict already retained evidence');
+  } finally { await stop(); }
+});
+
+test('retiring an account archives its private files without changing active accounts or backups', async () => {
+  let server = await startServer();
+  const { dataDir } = server;
+  try {
+    const admin = await setup(server.base);
+    const user = await register(server.base, 'Retiring', await invite(admin));
+    const [adminId, userId] = await Promise.all([sessionAccount(admin), sessionAccount(user)]);
+    const track = (name, pitch) => {
+      const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name), 0, 0x90, pitch, 80,
+        96, 0x80, pitch, 0, 0, 0x90, pitch + 2, 80, 96, 0x80, pitch + 2, 0, 0, 0xff, 0x2f, 0]);
+      return Buffer.concat([Buffer.from([77, 84, 114, 107, 0, 0, 0, body.length]), body]);
+    };
+    const labelled = Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96]),
+      track('Right Hand', 60), track('Left Hand', 48)]);
+    const piece = await upload(admin, 'Probe.mid', labelled);
+    const fingering = `/api/music/${piece.id}/fingering`;
+    assert.equal((await user.call('POST', fingering, { json: { index: 0, finger: 4 } })).status, 200);
+    assert.equal((await admin.call('POST', fingering, { json: { index: 1, finger: 3 } })).status, 200);
+    const take = practiceTake(piece.id, { events: [[0, 0x90, 60, 90, 2, 'wrong', null]] });
+    assert.equal((await postPractice(user, take)).status, 200);
+    assert.equal((await postPractice(admin, take)).status, 200);
+    assert.equal((await postDiagnostics(user, userId, [{ type: 'error', message: 'retiring' }])).status, 200);
+    assert.equal((await postDiagnostics(admin, adminId, [{ type: 'error', message: 'active' }])).status, 200);
+    const practiceFile = id => path.join(dataDir, 'practice', id, `${take.id}.json`);
+    const diagnosticsFile = id => path.join(dataDir, 'diagnostics', `${id}.jsonl`);
+    const ownTake = readFileSync(practiceFile(userId));
+    const ownDiagnostics = readFileSync(diagnosticsFile(userId));
+    const backup = path.join(dataDir, 'backup');
+    mkdirSync(backup);
+    const backupFile = path.join(backup, `${userId}.jsonl`);
+    writeFileSync(backupFile, ownDiagnostics);
+    const archived = path.join(dataDir, 'retired-accounts', userId);
+    assert.equal((await admin.call('DELETE', '/api/admin/users/Retiring')).status, 200);
+    assert.equal(existsSync(path.dirname(practiceFile(userId))), false);
+    assert.equal(existsSync(diagnosticsFile(userId)), false);
+    assert.deepEqual(readFileSync(path.join(archived, 'practice', `${take.id}.json`)), ownTake);
+    assert.deepEqual(readFileSync(path.join(archived, 'diagnostics.jsonl')), ownDiagnostics);
+    assert.deepEqual(readFileSync(backupFile), ownDiagnostics);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(archived, 'fingers.json'), 'utf8')),
+      { [userId]: { [piece.id]: { 0: 4 } } });
+    assert.deepEqual(JSON.parse(readFileSync(path.join(dataDir, 'fingers.json'), 'utf8')),
+      { [adminId]: { [piece.id]: { 1: 3 } } });
+    assert.equal(existsSync(practiceFile(adminId)), true);
+    assert.match(readFileSync(diagnosticsFile(adminId), 'utf8'), /active/);
+    assert.equal((await user.call('GET', DIAGNOSTICS)).status, 401);
+    assert.equal((await user.call('GET', `${PRACTICE}/export`)).status, 401);
+    assert.equal((await admin.call('GET', `/retired-accounts/${userId}/diagnostics.jsonl`)).status, 404);
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir, allowSetup: false });
+    assert.equal((await fetch(`${server.base}/api/health`)).status, 200);
+    const replacement = await register(server.base, 'Retiring', await invite(Object.assign(client(server.base), { cookie: admin.cookie })));
+    assert.deepEqual((await getPractice(replacement, 'export')).takes, []);
+    assert.deepEqual(await (await replacement.call('GET', DIAGNOSTICS)).json(), { events: [] });
+    assert.deepEqual(readFileSync(path.join(archived, 'diagnostics.jsonl')), ownDiagnostics);
+    assert.deepEqual(readFileSync(path.join(archived, 'fingers.json'), 'utf8'),
+      JSON.stringify({ [userId]: { [piece.id]: { 0: 4 } } }));
+  } finally { await server.stop(); }
+});
+
+test('account retirement drains in-flight practice and diagnostics commits', { timeout: 10000 }, async t => {
+  const { base, dataDir, stop } = await startServer();
+  const files = require('node:fs/promises');
+  const { syncBuiltinESMExports } = require('node:module');
+  const { setTimeout: delay } = require('node:timers/promises');
+  const writes = [];
+  const release = Promise.withResolvers();
+  let deletion;
+  let rename;
+  try {
+    const admin = await setup(base);
+    const user = await register(base, 'Retiring', await invite(admin));
+    const accountId = await sessionAccount(user);
+    const piece = await upload(admin);
+    const take = practiceTake(piece.id, { events: [[0, 0x90, 60, 90, 2, 'wrong', null]] });
+    const practiceFile = path.join(dataDir, 'practice', accountId, `${take.id}.json`);
+    const diagnosticsFile = path.join(dataDir, 'diagnostics', `${accountId}.jsonl`);
+    const practiceEntered = Promise.withResolvers(), diagnosticsEntered = Promise.withResolvers(), revoked = Promise.withResolvers();
+    const original = files.rename;
+    rename = t.mock.method(files, 'rename', async (from, to) => {
+      if (to === practiceFile || to === diagnosticsFile) {
+        (to === practiceFile ? practiceEntered : diagnosticsEntered).resolve();
+        await release.promise;
+      }
+      await original(from, to);
+      if (to === path.join(dataDir, 'users.json')) revoked.resolve();
+    });
+    syncBuiltinESMExports();
+    writes.push(postPractice(user, take), postDiagnostics(user, accountId, [{ type: 'error', message: 'in flight' }]));
+    await Promise.all([practiceEntered.promise, diagnosticsEntered.promise]);
+    deletion = admin.call('DELETE', '/api/admin/users/Retiring');
+    await revoked.promise;
+    assert.equal((await (await user.call('GET', '/api/session')).json()).authed, false);
+    assert.equal(await Promise.race([deletion.then(() => 'early'), delay(100, 'draining')]), 'draining');
+    release.resolve();
+    const saved = await Promise.all(writes);
+    assert.deepEqual(saved.map(response => response.status), [200, 200]);
+    assert.equal((await deletion).status, 200);
+    const archive = path.join(dataDir, 'retired-accounts', accountId);
+    assert.equal(existsSync(practiceFile), false);
+    assert.equal(existsSync(diagnosticsFile), false);
+    assert.equal(JSON.parse(readFileSync(path.join(archive, 'practice', `${take.id}.json`))).id, take.id);
+    assert.equal(JSON.parse(readFileSync(path.join(archive, 'diagnostics.jsonl'))).message, 'in flight');
+  } finally {
+    release.resolve();
+    await Promise.allSettled([...writes, deletion]);
+    rename?.mock.restore();
+    syncBuiltinESMExports();
+    await stop();
+  }
+});
+
+test('account retirement resumes a partially archived operation on restart', async () => {
+  let server = await startServer();
+  const { dataDir } = server;
+  try {
+    const admin = await setup(server.base);
+    const user = await register(server.base, 'Retiring', await invite(admin));
+    const userId = await sessionAccount(user);
+    const piece = await upload(admin);
+    const take = practiceTake(piece.id);
+    assert.equal((await postPractice(user, take)).status, 200);
+    assert.equal((await postDiagnostics(user, userId, [{ type: 'error', message: 'private' }])).status, 200);
+    const archive = path.join(dataDir, 'retired-accounts', userId);
+    const activeLog = path.join(dataDir, 'diagnostics', `${userId}.jsonl`);
+    const logBytes = readFileSync(activeLog);
+    // A conflicting destination cannot silently replace retained bytes.
+    mkdirSync(archive, { recursive: true });
+    const blocked = path.join(archive, 'diagnostics.jsonl');
+    writeFileSync(blocked, 'operator file');
+    const response = await admin.call('DELETE', '/api/admin/users/Retiring');
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { archivePending: true });
+    assert.equal((await user.call('GET', DIAGNOSTICS)).status, 401);
+    assert.equal(existsSync(path.join(archive, 'practice', `${take.id}.json`)), true);
+    assert.deepEqual(readFileSync(activeLog), logBytes);
+    assert.equal(readFileSync(blocked, 'utf8'), 'operator file');
+    await server.stop({ keep: true });
+    renameSync(blocked, path.join(archive, 'operator-preserved'));
+    server = await startServer({ dataDir, allowSetup: false });
+    assert.equal((await fetch(`${server.base}/api/health`)).status, 200);
+    assert.equal(existsSync(activeLog), false);
+    assert.deepEqual(readFileSync(blocked), logBytes);
+    assert.equal(readFileSync(path.join(archive, 'operator-preserved'), 'utf8'), 'operator file');
   } finally { await server.stop(); }
 });
 
@@ -928,7 +1239,11 @@ test('a take that exceeds its disk limit keeps its last accepted evidence', asyn
         100000000 + seq * batchSize + index, 0x9f, 60, 127, 1234, 'advance', 100000000 + index,
       ]) };
       const response = await postPractice(user, batch);
-      if (response.status === 507) { rejected = batch; break; }
+      if (response.status === 507) {
+        assert.equal((await response.json()).code, 'practice_take_full');
+        rejected = batch;
+        break;
+      }
       assert.equal(response.status, 200);
       accepted += batchSize;
     }
@@ -938,5 +1253,61 @@ test('a take that exceeds its disk limit keeps its last accepted evidence', asyn
     assert.equal(exported.length, accepted);
     assert.equal(exported.at(-1)[0], 100000000 + accepted - 1);
     assert.equal((await postPractice(user, { ...rejected, events: [] })).status, 200);
+    const firstElapsed = rejected.events[0][0];
+    const next = practiceTake(piece.id, { startedAt: take.startedAt + firstElapsed, continuedFrom: take.id,
+      events: rejected.events.map(([elapsed, ...midi]) => [elapsed - firstElapsed, ...midi]) });
+    assert.equal((await postPractice(user, next)).status, 200);
+    const [stats] = (await getPractice(user, 'stats')).pieces;
+    assert.equal(stats.notes, accepted + batchSize);
+    assert.equal(stats.activeMs, accepted + batchSize - 1);
+    assert.equal((await getPractice(user, 'export')).takes[0].continuedFrom, take.id);
   } finally { await stop(); }
+});
+
+test('account quota recovery clears only the explicitly exported snapshot and rejects stale writes', async () => {
+  let server = await startServer();
+  const { dataDir } = server;
+  try {
+    const user = await setup(server.base);
+    const other = await register(server.base, 'Levi', await invite(user));
+    const piece = await upload(user);
+    const pitchSet = Array.from({ length: 128 }, (_, pitch) => pitch).join(',');
+    const events = Array.from({ length: 240 }, (_, i) => [i, 0x90, 60, 90, 2, 'waiting', 1250, pitchSet]);
+    const first = practiceTake(piece.id, { events });
+    assert.equal((await postPractice(other, first)).status, 200);
+    assert.equal((await postPractice(user, first)).status, 200);
+    const exportResponse = () => user.call('GET', `${PRACTICE}/export`);
+    const earlier = await exportResponse();
+    const staleRevision = earlier.headers.get('etag');
+    assert.ok(staleRevision);
+    await earlier.arrayBuffer();
+    let quota;
+    for (let i = 0; i < 250; i++) {
+      quota = await postPractice(user, practiceTake(piece.id, { events }));
+      if (quota.status !== 200) break;
+    }
+    assert.equal(quota.status, 507);
+    assert.equal((await quota.json()).code, 'practice_account_full');
+    const clear = (revision, accountId = user.practiceAccountId) => user.call('POST', `${PRACTICE}/clear`, { json: { accountId, revision } });
+    assert.equal((await clear(staleRevision)).status, 412, 'new evidence invalidates an earlier export');
+    const latest = await exportResponse();
+    const revision = latest.headers.get('etag');
+    assert.ok((await latest.json()).takes.length > 1);
+    assert.equal((await clear(revision, other.practiceAccountId)).status, 409);
+    const cleared = await clear(revision);
+    assert.equal(cleared.status, 200);
+    const { generation } = await cleared.json();
+    assert.ok(generation);
+    assert.deepEqual((await getPractice(user, 'export')).takes, []);
+    assert.equal((await getPractice(other, 'export')).takes.length, 1);
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir, allowSetup: false });
+    const reopened = client(server.base);
+    reopened.cookie = user.cookie;
+    assert.equal((await getPractice(reopened, 'resume')).generation, generation);
+    assert.equal((await postPractice(reopened, first)).status, 409);
+    const newTake = practiceTake(piece.id, { generation, events });
+    assert.equal((await postPractice(reopened, newTake)).status, 200);
+    assert.deepEqual((await getPractice(reopened, 'export')).takes.map(({ id }) => id), [newTake.id]);
+  } finally { await server.stop(); }
 });

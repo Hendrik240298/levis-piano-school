@@ -1,8 +1,8 @@
 {
   "name": "levis-piano-school",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
-  "description": "MIDI practice in the browser: load a .mid file, read the score, and play along with a connected piano.",
+  "description": "Self-hosted MIDI practice for a digital piano, with a personal journal and shared catalogue.",
   "license": "MIT",
   "engines": {
     "node": ">=22"
@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "npm run build && node --test tests/core.test.cjs tests/audio.test.cjs tests/build.test.cjs tests/server.test.cjs",
-    "test:browser": "node --test tests/wait-browser.cjs tests/layout.browser.cjs tests/hosted.browser.cjs",
+    "test:browser": "node --test tests/wait-browser.cjs tests/layout.browser.cjs tests/hosted.browser.cjs tests/audio.browser.cjs",
     "serve": "python3 -m http.server 8080 --directory dist",
     "start": "node server/server.mjs"
   },

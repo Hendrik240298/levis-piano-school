@@ -142,6 +142,32 @@ test('bounds simultaneous and queued voices even with a very dense chord', async
   assert.equal(voices.length, count + 1, 'ended voices leave room for the next note');
 });
 
+test('admits a queued onset after scheduled releases without admitting a real overlap', async () => {
+  const { audio, voices, tick } = await fixture();
+  const chord = Array.from({ length: 48 }, (_, i) => note(21 + i, 0, 30));
+  audio.start({ notes: [...chord, note(70, 90, 150), note(71, 120, 150)], span: { start: 0, end: 500 } });
+  assert.equal(voices.length, 48);
+  const anchor = voices[0].on;
+  tick(anchor + .03);
+  assert.equal(voices.length, 49, 'only the non-overlapping onset fits');
+  near(voices[48].on, anchor + .12);
+  near(voices[48].frequency.events[0][1], frequency(71));
+  assert.ok(voices.slice(0, 48).every(voice => !voice.ended && voice.off <= voices[48].on));
+});
+
+test('a fast repeating chord bounds pending nodes without discarding the next available onset', async () => {
+  const { audio, voices, context, tick } = await fixture();
+  const chord = Array.from({ length: 48 }, (_, i) => note(21 + i, 0, 2));
+  audio.start({ notes: chord, span: { start: 0, end: 2 }, loop: true });
+  const anchor = voices[0].on;
+  assert.equal(voices.length, 96, 'two non-overlapping chords fit in the bounded queue');
+  for (let i = 0; i < 10; i++) tick(context.currentTime);
+  assert.equal(voices.length, 96, 'do not keep adding nodes while the audio clock is stalled');
+  tick(anchor + .0021);
+  assert.equal(voices.length, 144, 'ended graph nodes free room to schedule the next chord');
+  near(voices[96].on, anchor + .004);
+});
+
 test('stop cancels queued attacks immediately and gently releases active voices', async () => {
   const { audio, voices, timers, tick, context } = await fixture();
   audio.start({ notes: [note(60, 0, 220), note(64, 45, 70)], span: { start: 0, end: 240 }, loop: true });

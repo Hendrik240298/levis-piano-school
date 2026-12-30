@@ -1,6 +1,6 @@
 # Roadmap: persönliches Klavier-Übepult
 
-Das Ziel ist nicht Flowkey-Parität. Levi’s soll für die eigene MIDI-Bibliothek drei Fragen gut beantworten: **Wie klingt die Stelle? Wo mache ich weiter? Was sollte ich als Nächstes üben?** Der Server bleibt selbst gehostet; die einzelne HTML-Datei bleibt ohne Konto nutzbar.
+Levi’s soll am eigenen Digitalpiano drei Fragen beantworten: **Wie klingt die Stelle? Wo mache ich weiter? Welche Stelle will ich noch einmal üben?** Der Schwerpunkt liegt auf dem selbst gehosteten Übepult: eigener MIDI-Katalog, verlässlicher Wiedereinstieg und private Übungsdaten. Die einzelne HTML-Datei bleibt als einfache Offline-Variante verfügbar.
 
 ## Diese Ausbaustufe
 

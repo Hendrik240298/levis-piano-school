@@ -1,17 +1,19 @@
 # Levi's Piano School
 
-Ein schlankes Klavier-Übepult für den Browser: eigene MIDI-Datei öffnen, anhören und am Digitalpiano im eigenen Tempo üben. Als eigenständige Datei läuft alles lokal auf dem Gerät – ohne Konto, Server oder Upload. Der optionale Server-Modus bietet einen geteilten Katalog und ein persönliches Übungsprotokoll. Zur geplanten Weiterentwicklung siehe die [Roadmap](docs/roadmap.md).
+Levi’s Piano School ist ein selbst gehostetes Übepult fürs Digitalpiano. Du legst deine eigenen MIDI-Dateien in den Katalog, hörst eine schwierige Stelle langsamer an und spielst sie am Klavier nach. Beim nächsten Mal steigst du an derselben Stelle wieder ein, statt den Takt neu zu suchen.
 
-### [⬇ HTML herunterladen](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html)
+Die Hauptversion läuft mit **Docker Compose** auf deinem eigenen Server. Eingeladene Konten teilen sich den Katalog; Übepositionen, Statistik und Fingersatz-Korrekturen bleiben pro Konto getrennt. Es gibt keinen vorgegebenen Kurs und keinen eingebauten Musikkatalog. Siehe auch die [Roadmap](docs/roadmap.md).
 
-Die Datei ist eine einzelne, eigenständige HTML-Seite. Nach dem Download einfach im Browser öffnen – ohne Installation, Konto oder lokalen Server.
+## Mit Docker starten
+
+Die mitgelieferte Compose-Datei baut die App aus dem Checkout. Sie bindet standardmäßig nur an `127.0.0.1:8087` und legt die Daten in `./data` ab. Der [Betriebsleitfaden](docs/deployment.md) erklärt Ersteinrichtung, Update mit Sicherung und HTTPS-Zugriff vom iPad. Für eine Neuinstallation die Ersteinrichtung nur kurz und nur am privaten Rechner freigeben. Den App-Port nicht direkt am Router freigeben.
 
 ![Levi's Piano School mit Mitlaufender Notenzeile, Klaviatur und Warte-Modus](docs/screenshot.png)
 
 ## Was es kann
 
 - **Vollbild-Übefläche:** Notenblatt und Klaviatur teilen sich den ganzen Bildschirm, ohne Bildlauf und für das iPad quer optimiert. Der Teiler zwischen beiden lässt sich ziehen, mit dem Tausch-Pfeil liegt die Klaviatur oben, und das Bedienfeld (Modus, Hände, Tempo, Loop, MIDI) klappt beim Üben ganz weg. Die Notation füllt ihre Fläche mit etwa vier Takten, Zweifinger-Zoom vergrößert sie für schwierige Stellen, und Doppeltipp aufs Notenblatt stellt die automatische Größe wieder her.
-- **MIDI öffnen:** `.mid`- und `.midi`-Dateien per Dateiauswahl laden. Die App liest das Originaltempo und Tempowechsel aus der Datei.
+- **MIDI aus dem Katalog üben:** `.mid`- oder `.midi`-Datei hochladen und die Stück-Kachel öffnen. Die App liest das Originaltempo und Tempowechsel aus der Datei.
 - **Klaviatur und Notenblatt:** 61-Tasten-Ansicht, Notenzeile mit Violin- und Bassschlüssel, Einzelhand- oder Beidhand-Ansicht.
 - **Warten:** Der Zeiger zeigt die nächste Spielstelle. **Im Takt** läuft er im MIDI-Tempo zur Note und wartet dort; **Frei** akzeptiert auch frühere Anschläge.
 - **Legato und Akkorde:** Eine noch gehaltene vorige Taste blockiert die nächste Note nicht. Gemeinsame Töne eines Akkordwechsels dürfen liegen bleiben; wiederholte Noten brauchen einen neuen Anschlag.
@@ -20,46 +22,28 @@ Die Datei ist eine einzelne, eigenständige HTML-Seite. Nach dem Download einfac
 - **Mitlaufende Zeile:** Der Zeiger bleibt mittig, die Noten laufen von rechts nach links. Wischen scrollt frei mit Schwung; der Taktregler und das Taktfeld springen direkt zu einem Takt. Die Ansicht **Zeilen** zeigt weiterhin klassische Zeilen mit Umbruch.
 - **MIDI-Eingang:** Verbindet Web-MIDI-fähige Keyboards. Mehrere Eingänge werden entdoppelt; im Bedienfeld lässt sich unter **MIDI-Eingang** gezielt ein einzelner Eingang wählen. Die Statuszeile zeigt empfangene Note, Kanal und Annahmestatus.
 
-## Schnellstart
-
-Die fertige Seite liegt als einzelne, eigenständige Datei unter [`dist/index.html`](dist/index.html) und kann direkt geöffnet werden. Alternativ den [HTML-Download](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html) verwenden.
-
-Für Web MIDI am zuverlässigsten über `localhost` starten:
-
-```bash
-python3 -m http.server 8080 --directory dist
-```
-
-Dann <http://localhost:8080> im Browser öffnen.
-
-### Digitalpiano anschließen
+## Digitalpiano anschließen
 
 1. Digitalpiano per USB (oder MIDI-Interface) mit dem Gerät verbinden.
 2. In der App auf **MIDI verbinden** tippen und die MIDI-Freigabe des Browsers erlauben.
-3. Eine MIDI-Datei über **MIDI öffnen** auswählen oder die mitgelieferte Fingerübung nutzen.
+3. Ein Stück im Katalog öffnen. Unter **Warten** kannst du dir die nächste Spielstelle zeigen lassen; mit **Anhören** hörst du dieselbe Datei als Referenz.
 
 Auf dem iPad unterstützt Safari kein Web MIDI. Dort eine Web-MIDI-fähige Browser-App wie **MIDIWeb Browser** verwenden und darin die Seite öffnen. Wenn mehrere MIDI-Eingänge erscheinen, im Bedienfeld unter **MIDI-Eingang** gezielt das Digitalpiano auswählen.
 
 Die Statuszeile im Bedienfeld zeigt zum Beispiel `C5 · Kanal 1 · angenommen` oder `wartet auf …`. Kommt dort trotz Tastendruck keine neue Note an, ist die MIDI-Verbindung oder der gewählte Eingang zu prüfen.
 
-## Server-Modus: Konten, Katalog und Übungsprotokoll
-
-`server/server.mjs` liefert die Seite aus und ergänzt sie um Funktionen für den Betrieb im Netz. Die eigenständige Datei bleibt unverändert; die neuen Knöpfe erscheinen nur, wenn die Seite vom Server kommt.
+## Konten, Katalog und Übungsprotokoll
 
 - **Konten nur mit Einladung:** Bei ausdrücklich aktivierter **Ersteinrichtung** wird das Admin-Konto angelegt (Benutzername + langer, zufälliger Schlüssel). Admins erstellen unter **Verwaltung** Einladungsschlüssel und geben sie weiter. Eingeladene registrieren sich mit Benutzername + Einladungsschlüssel; dieser Schlüssel ist danach ihr Zugangsschlüssel. Anmeldeschlüssel werden nur als Hash gespeichert; nach wiederholten Fehlversuchen greift eine temporäre Sperre.
 - **Anmeldung als Barriere:** Die Anmeldung ist eine eigene Vollbildseite; dahinter ist nichts von der Übeseite sichtbar. Nach der Anmeldung öffnet sich die **Katalogseite** (Startseite) mit zwei Kachel-Abschnitten: **Zuletzt gespielt** (persönlich, die letzten 10 geübten Stücke) und **Katalog** (alle Dateien).
 - **Katalog:** Angemeldete Nutzer laden über **Hochladen** MIDI-Dateien (`mid`, `midi`, bis 2 MB) und Audio-Dateien (`mp3`, `wav`, `ogg`, `m4a`, `aac`, bis 20 MB) hoch. Alle Angemeldeten sehen die Dateien als Kacheln: Tipp auf eine MIDI-Kachel öffnet das Übepult, Tipp auf eine Audio-Kachel spielt sie direkt in der Kachel ab. Löschen dürfen Admins und die hochladende Person.
-- **Übepult (Server-Modus):** Öffnet sich aus dem Katalog und zeigt nur die Übeseite — ohne **MIDI öffnen** und ohne Katalog-Knöpfe; **← Katalog** führt zurück zur Startseite. Das Öffnen eines Stücks wird als „zuletzt gespielt" vermerkt.
+- **Übepult:** Öffnet sich aus dem Katalog. **← Katalog** führt zurück zur Startseite. Das Öffnen eines Stücks wird unter „Zuletzt gespielt“ vermerkt.
 - **Weiterüben:** Der letzte bearbeitete Abschnitt lässt sich aus dem Katalog mit Position, Loop, Hand und Tempo weiterüben. Ein normales Öffnen der Stück-Kachel startet dagegen am Anfang. Die Wiedergabe startet nicht von selbst.
 - **Übestatistik:** Mit einem verbundenen MIDI-Keyboard protokolliert die App beim geöffneten Stück Anschläge, Loslassen und Sustain — im Wartemodus zusätzlich die erwarteten Töne je Anschlag sowie App-Version und MIDI-Eingänge je Durchlauf. Die Ansicht zeigt Anschläge und geschätzte Übezeit **pro Tag und pro Stück**. Übezeit ist die Summe der Abstände zwischen Anschlägen bis zu 30 Sekunden, keine offene Browserzeit; nur Referenz hören zählt nicht. Tage folgen der lokalen Zeitzone des Browsers.
-- **Diagnose-Log:** Seitenfehler, MIDI-Anschlusswechsel und Tonwiedergabe-Fehler werden gesammelt und pro Konto unter `data/diagnostics/` gespeichert (begrenzt auf 2 MiB pro Konto, älteste Einträge zuerst). Einblick per `GET /api/diagnostics` für das eigene Konto. Diagnose-Schreibfehler stören das Üben nie.
-- **Übungsdaten exportieren:** JSON mit den eigenen MIDI-Ereignissen und ihren Zeit- und Taktbezügen, bei Bedarf zur eigenen Auswertung oder freiwilligen Weitergabe. Es findet kein automatischer KI-Aufruf statt. Wartemodus-Hinweise sind Beobachtungen, keine Genauigkeitswertung. Nicht bestätigte Schreibvorgänge probiert die Seite erneut; beim Schließen während einer Störung können die letzten ungespeicherten Ereignisse verloren gehen.
+- **Diagnose-Log:** Seitenfehler, MIDI-Anschlusswechsel und Tonwiedergabe-Fehler werden gesammelt und pro Konto unter `data/diagnostics/` gespeichert (begrenzt auf 2 MiB pro Konto, älteste Einträge zuerst). Die Zuordnung bleibt auch beim Wechsel der Anmeldung im selben Browser erhalten. Einblick per `GET /api/diagnostics` für das eigene Konto. Diagnose-Schreibfehler stören das Üben nie.
+- **Übungsdaten exportieren:** JSON mit den eigenen MIDI-Ereignissen und ihren Zeit- und Taktbezügen, bei Bedarf zur eigenen Auswertung oder freiwilligen Weitergabe. Der Speicher ist pro Konto begrenzt (1 MiB pro Durchlauf, 16 MiB insgesamt); volle Durchläufe werden fortgesetzt, bei vollem Konto hilft eine Sicherung über **Übestatistik** und anschließendes bewusstes Leeren. Es findet kein automatischer KI-Aufruf statt. Wartemodus-Hinweise sind Beobachtungen, keine Genauigkeitswertung. Nicht bestätigte Schreibvorgänge probiert die Seite erneut; beim Schließen während einer Störung können die letzten ungespeicherten Ereignisse verloren gehen.
 - **Feedback:** Der Knopf **Feedback** auf der Katalogseite speichert jeden Eintrag mit Datum und Benutzername in `data/feedback.md`. Admins können die Datei unter **Verwaltung → Feedback ansehen** öffnen.
-- **Daten:** Alles liegt im Volume `data/`: `users.json` (Konten und Einladungen), `music.json`, `music/`, `plays.json`, `practice/`, `fingering/` (abgeleiteter Fingersatz-Cache), `fingers.json` (persönliche Fingersatz-Korrekturen), `diagnostics/` (begrenztes Fehler- und Anschluss-Log je Konto), `feedback.md` und `session.key`. Bei einem Upgrade kann die alte `invites.json` als nicht mehr verwendete Datei erhalten bleiben. `data/` gehört nicht ins Git.
-
-### Mit Docker starten
-
-Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Daten liegen in `./data`. Die Ersteinrichtung ist standardmäßig deaktiviert und wird nur für die Einrichtung auf einem privaten Host bewusst aktiviert. Für Neuinstallation, Datenübernahme und Zugriff vom iPad siehe [Betrieb und Update](docs/deployment.md). Den App-Port nicht direkt am Router weiterleiten.
+- **Daten:** Alles liegt im Volume `data/`: `users.json` (Konten und Einladungen), `music.json`, `music/`, `plays.json`, `practice/`, `fingering/` (abgeleiteter Fingersatz-Cache), `fingers.json` (persönliche Fingersatz-Korrekturen), `diagnostics/` (begrenztes Fehler- und Anschluss-Log je Konto), `retired-accounts/` (Archiv entfernter Konten), `feedback.md` und `session.key`. Wird ein Konto entfernt, verschiebt der Server dessen Übungsverlauf, Diagnose und persönliche Fingersatz-Korrekturen nach `data/retired-accounts/<id>/`, statt sie im aktiven Kontopfad zu belassen; das Archiv wird nicht automatisch gelöscht. Bei einem Upgrade kann die alte `invites.json` als nicht mehr verwendete Datei erhalten bleiben. `data/` gehört nicht ins Git.
 
 ## Bedienung
 
@@ -91,18 +75,22 @@ Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Dat
 - Web MIDI benötigt einen geeigneten Browser. Safari unterstützt es nicht; Chrome, Edge und andere Chromium-basierte Browser sowie MIDIWeb Browser auf dem iPad können es bereitstellen.
 - Die MIDI-Datei bleibt im eigenständigen Betrieb vollständig im Browser. Im Server-Modus werden hochgeladene Katalogdateien dagegen auf dem Server gespeichert und sind für alle Angemeldeten sichtbar.
 
+## Optional: einzelne HTML-Datei
+
+Für eine Übung ohne Server kannst du die [HTML-Datei herunterladen](https://github.com/Hendrik240298/levis-piano-school/releases/latest/download/levis-piano-school.html) und direkt öffnen. Sie lädt MIDI-Dateien lokal und braucht kein Konto. Katalog, Weiterüben, Statistik und persönliche Fingersätze gibt es nur in der gehosteten App. Wenn der Browser an einer lokalen Datei kein Web MIDI anbietet, kannst du `npm run serve` verwenden (benötigt Python 3) und `http://localhost:8080` öffnen.
+
 ## Entwicklung
 
-Voraussetzungen: Node.js 22 oder neuer, npm und Python 3 (nur für den optionalen lokalen Server).
+Voraussetzungen: Node.js 22 oder neuer und npm. Der [Betriebsleitfaden](docs/deployment.md#lokale-entwicklung-ohne-container) zeigt, wie du den Server mit einem separaten Test-Datenverzeichnis startest.
 
 ```bash
-npm ci        # Build-Abhängigkeiten installieren
-npm test      # Seite bauen und Tests ausführen
-npm run build # nur die eigenständige Seite in dist/index.html bauen
-npm run serve # lokal unter http://localhost:8080 ausliefern
+npm ci
+npm test
+npx playwright install chromium
+npm run test:browser
 ```
 
-Browser-Regressionen: `npx playwright install chromium` und nach dem Build `npm run test:browser`.
+Die CI prüft die Anmeldung, Katalog und Übungsabläufe im Browser und startet das Docker-Image mit Testdaten. Die einzelne HTML-Datei nutzt dieselben Quellen; sie bleibt als Zusatzdownload verfügbar.
 
 Die Quelle liegt in `src/`:
 
@@ -116,7 +104,7 @@ Die Quelle liegt in `src/`:
 | `src/ui.js` | Browser-Steuerung, Touch/Scrollen, Web MIDI, Import, Diagnose |
 | `src/app.js` | Anmeldung, Katalog, Übungsprotokoll und Feedback im Server-Modus |
 | `src/assets/` | Bravura-Schriftquelle und Lizenz für die reproduzierbare Glyphen-Erzeugung |
-| `server/` | optionaler Host-Modus: Anmeldung, Katalog, Übungsprotokoll (`practice.mjs`), Fingersatz-Cache, Diagnose-Log (`diagnostics.mjs`) |
+| `server/` | Anwendung: Anmeldung, Katalog, Übungsprotokoll (`practice.mjs`), Fingersatz-Cache, Diagnose-Log (`diagnostics.mjs`) |
 | `scripts/build.mjs` | baut CSS, JS und Glyphen zu `dist/index.html` zusammen |
 | `tests/` | Node-Tests für Kernlogik und Build-Ausgabe |
 

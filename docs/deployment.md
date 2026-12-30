@@ -1,6 +1,6 @@
 # Betrieb und Update
 
-Der Docker-Modus ergänzt das Übepult um Anmeldung, Katalog und private Übungsdaten. Für einen privaten Testkreis: Zugriff über das Heimnetz oder ein privates VPN. **Den HTTP-App-Port nicht am Router weiterleiten.** Für normales Browser-Web-MIDI und den Schutz von Anmeldeschlüssel und Sitzung braucht der Browser eine vertrauenswürdige HTTPS-Adresse; ein VPN allein ändert den Browser-Ursprung nicht.
+Docker Compose ist der vorgesehene Betrieb für das Übepult mit Katalog und privaten Übungsdaten. Greife aus dem Heimnetz oder über ein privates VPN zu. **Den HTTP-App-Port nicht am Router weiterleiten.** Für normales Browser-Web-MIDI und den Schutz von Anmeldeschlüssel und Sitzung braucht der Browser eine vertrauenswürdige HTTPS-Adresse; ein VPN allein ändert den Browser-Ursprung nicht.
 
 ## Neuinstallation auf demselben Rechner
 
@@ -24,7 +24,7 @@ Der Container läuft ohne Root als UID/GID `1000:1000`. Das Host-Datenverzeichni
 ## Bestehenden Stack aktualisieren
 
 1. Prüfen, dass `build` auf den freigegebenen App-Checkout zeigt und `/data` weiterhin exakt dasselbe bestehende Datenverzeichnis verwendet. Router- und Proxy-Konfiguration sind nicht Teil dieses App-Updates.
-2. Für eine konsistente Sicherung den App-Dienst stoppen und das **gesamte** Datenverzeichnis in eine geschützte Sicherung kopieren. Es enthält Konten, Sitzungsschlüssel, MIDI-/Audio-Dateien, Spielverlauf, private MIDI-Übungsdaten unter `practice/`, den Fingersatz-Cache unter `fingering/`, persönliche Fingersatz-Korrekturen in `fingers.json`, das Diagnose-Log unter `diagnostics/` (maximal 2 MiB je Konto, älteste Einträge zuerst gekürzt) und Feedback. Nichts davon ins Git übernehmen. Für einen Rollback das alte Image und die Sicherung behalten; bei Datenformatänderungen nicht alte und neue App auf demselben Verzeichnis mischen.
+2. Für eine konsistente Sicherung den App-Dienst stoppen und das **gesamte** Datenverzeichnis in eine geschützte Sicherung kopieren. Es enthält Konten, Sitzungsschlüssel, MIDI-/Audio-Dateien, Spielverlauf, private MIDI-Übungsdaten unter `practice/`, den Fingersatz-Cache unter `fingering/`, persönliche Fingersatz-Korrekturen in `fingers.json`, das Diagnose-Log unter `diagnostics/` (maximal 2 MiB je Konto, älteste Einträge zuerst gekürzt), Archivdaten entfernter Konten unter `retired-accounts/` und Feedback. Nichts davon ins Git übernehmen. Für einen Rollback das alte Image und die Sicherung behalten; bei Datenformatänderungen nicht alte und neue App auf demselben Verzeichnis mischen.
 3. In der Stack-Datei Image-Version und Build-Quelle abgleichen, `ALLOW_SETUP` weglassen oder auf `false` setzen und alte Healthcheck-Überschreibungen auf `/api/health` umstellen bzw. entfernen. Die bestehende Datenbindung unverändert übernehmen. Bei einem bestehenden lokalen HTTP-Stack das bisherige Host-IP/Port-Paar beibehalten, `COOKIE_SECURE=false` setzen und kein HTTPS im Container einrichten. Eine abweichende Proxy-Konfiguration ist eine separate Änderung.
 4. Im Verzeichnis des bestehenden Stacks: `docker compose config --quiet`, dann `docker compose up -d --build` und `docker compose ps`. Kein `down -v`. Durch den Proxy bzw. auf der privaten Adresse `/api/health` abrufen und danach Anmeldung, vorhandenes Stück, „Zuletzt gespielt“ und Feedback prüfen. Bei einem Fehler Daten nicht zurücksetzen; zuerst Logs und Mount prüfen.
 
@@ -32,7 +32,9 @@ Beim Upgrade von v1.2.0 übernimmt v1.2.1 die Einladungen in `users.json` und er
 
 ## Übungsdaten
 
-Das private Übungsprotokoll hat feste Schutzgrenzen (1 MiB pro Durchlauf, 16 MiB oder 2.048 Durchläufe pro Konto, 32 MiB Speicherreserve für den Host). Bei einer Grenze schlägt das Speichern sichtbar fehl; alte Übungsdaten werden nicht automatisch gelöscht. Der JSON-Export speichert eine auswertbare Kopie. Nur Betreiber mit Zugriff auf das Datenvolume können die Protokolldateien außerhalb der App lesen; Volume und Sicherung entsprechend schützen.
+Das private Übungsprotokoll hat feste Schutzgrenzen (1 MiB pro Durchlauf, 16 MiB oder 2.048 Durchläufe pro Konto, 32 MiB Speicherreserve für den Host). Ist ein Durchlauf voll, setzt die App die Aufzeichnung in einem neuen Durchlauf fort. Ist das Konto voll, pausiert sie sichtbar; die Person kann unter **Übestatistik** ihre Sicherung herunterladen und danach den gespeicherten Verlauf ausdrücklich leeren. Alte Daten werden nie automatisch gelöscht. Der JSON-Export speichert eine auswertbare Kopie. Nur Betreiber mit Zugriff auf das Datenvolume können die Protokolldateien außerhalb der App lesen; Volume und Sicherung entsprechend schützen.
+
+Beim Entfernen eines Kontos werden dessen Übungsverlauf, Diagnose und persönliche Fingersatz-Korrekturen in `data/retired-accounts/<id>/` abgelegt. Der Server versucht das beim Löschen und nach einem Neustart erneut; schlägt die Sicherung fehl, antwortet die Verwaltung mit `202` und das Konto ist trotzdem abgemeldet und nicht mehr zugänglich. Diese Ablage wird nicht über HTTP ausgeliefert und nicht automatisch gelöscht. Operatoren können sie in einer Sicherung aufbewahren oder bei Bedarf außerhalb der laufenden App kontrolliert entfernen. Das Archiv wird nicht als aktives Konto wiederhergestellt.
 
 ## HTTPS und iPad
 
@@ -47,7 +49,7 @@ Teste im tatsächlich benutzten Browser, ob „MIDI verbinden“ das Keyboard an
 ```bash
 npm ci
 npm test
-HOST=127.0.0.1 DATA_DIR=./data ALLOW_SETUP=true npm start
+HOST=127.0.0.1 DATA_DIR="$(mktemp -d)" ALLOW_SETUP=true npm start
 ```
 
-Auch hier Einrichtungsfreigabe nur auf dem privaten Rechner und nur bis zur ersten Einrichtung verwenden. Für die Standalone-HTML ist dieser Server nicht nötig.
+Auch hier Einrichtungsfreigabe nur auf dem privaten Rechner und nur bis zur ersten Einrichtung verwenden. Für die optionale Standalone-HTML ist dieser Server nicht nötig.

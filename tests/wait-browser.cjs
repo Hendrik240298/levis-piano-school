@@ -31,8 +31,8 @@ function fixture(notes) {
     length, Buffer.from(track)]);
 }
 
-async function open(t, notes, width = 1280) {
-  const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: width === 390, hasTouch: width === 390 });
+async function open(t, notes, width = 1280, context) {
+  const page = context ? await context.newPage() : await browser.newPage({ viewport: { width, height: 900 }, isMobile: width === 390, hasTouch: width === 390 });
   t.after(() => page.close());
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -97,6 +97,37 @@ for (const width of [1280, 390]) test(`mirrored releases, repeated notes and sin
   assert.equal(await count(page), '3 / 3');
 });
 
+test('only the focused practice tab advances on a shared MIDI stroke', async t => {
+  // Full Chromium provides real tab focus and visibility; headless shell keeps both pages active.
+  const tabBrowser = await chromium.launch({ channel: 'chromium' });
+  t.after(() => tabBrowser.close());
+  const context = await tabBrowser.newContext();
+  const notes = [[0, 60], [48, 62]];
+  const first = await open(t, notes, 1280, context);
+  const second = await open(t, notes, 1280, context);
+  for (const page of [first, second]) {
+    const cdp = await page.context().newCDPSession(page);
+    // Playwright otherwise emulates focus on every page, unlike normal tabs.
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  }
+  await second.bringToFront();
+  await second.waitForFunction(() => document.hasFocus() && !document.hidden);
+  assert.ok(await first.evaluate(() => !document.hasFocus() || document.hidden));
+  await down(first, 60);
+  await down(second, 60);
+  assert.equal(await count(second), '1 / 2');
+  assert.equal(await count(first), '0 / 2');
+  await first.bringToFront();
+  await first.waitForFunction(() => document.hasFocus() && !document.hidden);
+  assert.equal(await held(second, 60), 0, 'leaving the tab clears its stale held keys');
+  await up(first, 60);
+  await up(second, 60);
+  await down(second, 60);
+  await down(first, 60);
+  assert.equal(await count(first), '1 / 2');
+  assert.equal(await held(second, 60), 0, 'a background tab cannot light a shared key');
+});
+
 test('timed exact seek into a same-bar rest waits for the real onset', async t => {
   const page = await open(t, [[0, 61], [384 + 192, 65], [768, 67]]);
   await page.locator('[data-pace="timed"]').click();
@@ -159,7 +190,7 @@ test('manual scrolling pauses matching and resumes timed Wait from the scrubbed 
   const pan = await scroller.evaluate(node => {
     const before = node.scrollLeft;
     node.scrollLeft += 12;
-    node.dispatchEvent(new Event('scroll'));
+    // MIDI arrives before the browser delivers this native scroll event.
     window.stroke('A', 0x90, 65, 72);
     window.stroke('A', 0x80, 65, 0);
     return { before, left: node.scrollLeft, hint: document.getElementById('hint').textContent,
@@ -179,6 +210,27 @@ test('manual scrolling pauses matching and resumes timed Wait from the scrubbed 
   await page.clock.fastForward(1500);
   await down(page, 65);
   assert.equal(await count(page), '2 / 3');
+});
+
+test('a keyboard-pane redraw before the native scroll event preserves the exact Tempo start at 390px', async t => {
+  const page = await open(t, [[0, 60], [384, 65], [768, 67], [1152, 69]], 390);
+  await page.locator('[data-mode="tempo"]').click();
+  const { insideThird, scrubbed } = await page.evaluate(() => {
+    const scroller = document.querySelector('.stream-pan');
+    const third = document.querySelector('.measure-hit[data-bar="2"]');
+    const px = Number(third.dataset.xStart) + (Number(third.dataset.xEnd) - Number(third.dataset.xStart)) * .4;
+    const guide = document.querySelector('.stream-guide').getBoundingClientRect();
+    const zoom = scroller.getBoundingClientRect().width / scroller.clientWidth;
+    scroller.scrollLeft += (third.getBoundingClientRect().left - guide.left) / zoom + px - Number(third.dataset.xStart);
+    // Commit a native scroll offset and redraw in the same task, before the queued scroll event.
+    const scrubbed = scroller.scrollLeft;
+    document.getElementById('toggle-keys').click();
+    document.getElementById('play').click();
+    return { insideThird: Number(document.getElementById('progress').value), scrubbed };
+  });
+  assert.ok(scrubbed > 0);
+  assert.equal(await bar(page), '3');
+  assert.ok(insideThird > 4000 && insideThird < 6000, `keep the within-bar position, got ${insideThird} ms`);
 });
 
 test('timed legato still buffers a changing chord through release and ignores extra keys', async t => {

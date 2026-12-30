@@ -32,7 +32,7 @@
     if (form) options.body = form;
     const res = await fetch(`api/${path}`, options);
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data?.error || `HTTP ${res.status}`), { status: res.status, code: data?.code });
     return data;
   }
 
@@ -301,6 +301,7 @@
   }
 
   function backToCatalog() {
+    document.dispatchEvent(new Event('piano:save-checkpoint'));
     closeTake().then(refreshResume);
     document.dispatchEvent(new Event('piano:close-score'));
     showCatalog();
@@ -314,8 +315,10 @@
   async function refreshResume() {
     const request = ++resumeRequest;
     try {
-      const { items } = await api('practice/resume');
+      const { items, generation } = await api('practice/resume', { signal: AbortSignal.timeout(8000) });
       if (request !== resumeRequest) return;
+      journalGeneration = generation;
+      journalGenerationKnown = true;
       const latest = items[0];
       const focused = resumeGrid.contains(document.activeElement);
       if (!latest) resumeGrid.replaceChildren();
@@ -336,53 +339,124 @@
 
   const pendingTakes = new Set();
   const FLUSH_MS = 5000;
+  // Even 120 eight-tuples carrying all 128 MIDI pitches fit keepalive's 64 KiB budget.
   const BATCH_SIZE = 120;
-  let activeTake;
+  const MAX_BUFFERED_EVENTS = 16000;
+  let activeTake, journalLoss = '', journalBlocked = '', journalGeneration, journalGenerationKnown = false, journalQuota = '', initialResume;
 
-  function openTake(pieceId) {
+  function takeId() {
     // getRandomValues is also available on the direct LAN HTTP origin.
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     bytes[6] = (bytes[6] & 15) | 64;
     bytes[8] = (bytes[8] & 63) | 128;
     const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
-    const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  function openTake(pieceId) {
     const midiInfo = { ports: [], choice: 'all' };
     document.dispatchEvent(new CustomEvent('piano:midi-info', { detail: midiInfo }));
     const context = { version: gateVersion.textContent.trim(), midi: midiInfo.ports.slice(0, 8) };
-    activeTake = { id, pieceId, startedAt: Date.now(), context, origin: performance.now(), seq: 0, events: [], pedal: new Map() };
+    activeTake = { id: takeId(), pieceId, accountId: session.accountId, generation: journalGeneration, needsGeneration: !journalGenerationKnown,
+      startedAt: Date.now(), context, origin: performance.now(), seq: 0, events: [], pedal: new Map() };
+  }
+
+  const elapsedAt = (take, now) => Math.max(take.checkpointMs ?? 0, Math.round(now - take.origin));
+
+  function rollTake(take, continuedFrom, events = []) {
+    const offset = events[0]?.[0] ?? take.events[0]?.[0] ?? take.checkpointMs;
+    take.events = events.concat(take.events).map(([time, ...event]) => [time - offset, ...event]);
+    Object.assign(take, { id: takeId(), startedAt: take.startedAt + offset, origin: take.origin + offset,
+      checkpointMs: take.checkpointMs - offset, continuedFrom, seq: 0, packet: null, dirty: true });
   }
 
   function journalWarning() {
-    const failure = [...pendingTakes].find(take => take.error)?.error;
+    const retry = [...pendingTakes].find(take => take.error && !take.paused)?.error;
+    const paused = [...pendingTakes].find(take => take.paused)?.error;
+    const failure = [journalBlocked, journalQuota || paused, retry && `Übungsdaten noch nicht gespeichert. ${retry} Die App versucht es erneut, solange diese Seite offen ist.`, journalLoss].filter(Boolean).join(' ');
     for (const display of [journalStatus, $('practice-save-error')]) if (display) {
       display.hidden = !failure;
-      display.textContent = failure ? `Übungsdaten noch nicht gespeichert. ${failure} Die App versucht es erneut, solange diese Seite offen ist.` : '';
+      display.textContent = failure;
     }
   }
 
-  function stageTake(take, state) {
+  function stageTake(take, state, now) {
+    if (journalBlocked || take.stopped) return;
     take.state = state;
+    take.checkpointMs = elapsedAt(take, now);
     take.dirty = true;
     pendingTakes.add(take);
+    if (journalQuota && !take.saving && !take.packet) take.paused = 'practice_account_full';
+    if (take.paused) return;
     if (take.events.length >= BATCH_SIZE && !take.error) void flushTake(take);
     else if (!take.timer && !take.saving) take.timer = setTimeout(() => flushTake(take), FLUSH_MS);
   }
 
   async function flushTake(take) {
-    if (!take || !pendingTakes.has(take)) return;
+    if (!take || !pendingTakes.has(take) || take.paused || journalBlocked) return;
     if (take.saving) return take.saving;
     clearTimeout(take.timer);
     take.timer = 0;
     const recovering = !!take.error;
     take.saving = (async () => {
       try {
-        while (take.packet || take.dirty || take.events.length) {
+        if (take.needsGeneration && initialResume) {
+          await initialResume;
+          take.generation = journalGeneration;
+          take.needsGeneration = false;
+        }
+        while (!journalBlocked && (take.packet || take.dirty || take.events.length)) {
           if (!take.packet) {
-            const { id, pieceId, startedAt, context, seq, state } = take;
-            take.packet = { id, pieceId, startedAt, context, seq, state, account: session.username, events: take.events.splice(0, BATCH_SIZE) };
+            const { id, pieceId, accountId, generation, startedAt, context, seq, state, checkpointMs, continuedFrom } = take;
+            take.packet = { id, pieceId, accountId, generation, startedAt, context, seq, state, checkpointMs, continuedFrom,
+              events: take.events.splice(0, BATCH_SIZE) };
             take.dirty = false;
           }
-          await api('practice', { method: 'POST', json: take.packet, keepalive: true, signal: AbortSignal.timeout(8000) });
+          try {
+            await api('practice', { method: 'POST', json: take.packet, keepalive: true, signal: AbortSignal.timeout(8000) });
+          } catch (error) {
+            if (error.code === 'practice_take_full' && take.seq > 0) {
+              rollTake(take, take.id, take.packet.events);
+              continue;
+            }
+            if ([401, 403].includes(error.status) || error.code === 'practice_reload') {
+              journalBlocked = 'Übungsdaten können dieser Anmeldung nicht zugeordnet werden. Bitte lade die Seite neu.';
+              return;
+            }
+            if (error.code === 'practice_generation') {
+              if (take.generation === journalGeneration) journalBlocked = error.message;
+              else journalLoss = 'Nicht gespeicherte Übungsdaten aus dem alten Speicherstand wurden nicht übernommen.';
+              take.stopped = true;
+              break;
+            }
+            if (error.status === 507) {
+              if (error.code === 'practice_account_full') {
+                take.paused = error.code;
+                take.error = `${error.message} Unter „Übestatistik“ kannst du deine Daten exportieren und den Speicher leeren.`;
+                journalQuota = take.error;
+                return;
+              }
+              take.error = error.message;
+              take.timer = setTimeout(() => flushTake(take), FLUSH_MS);
+              return;
+            }
+            if (error.status >= 400 && error.status < 500 && ![408, 425, 429].includes(error.status)) {
+              journalLoss = 'Ein Teil der Übungsdaten wurde abgelehnt und fehlt in der Statistik und im Export.';
+              take.packet = null;
+              if (error.status === 404) {
+                take.stopped = true;
+                take.events.length = 0;
+                break;
+              }
+              if (error.status === 409) {
+                const dirty = take.dirty;
+                rollTake(take);
+                take.dirty = dirty;
+              }
+              continue;
+            }
+            throw error;
+          }
           take.seq++;
           take.packet = null;
         }
@@ -404,11 +478,11 @@
   }
 
   document.addEventListener('piano:checkpoint', ({ detail }) => {
-    if (activeTake) stageTake(activeTake, detail);
+    if (activeTake && JSON.stringify(activeTake.state) !== JSON.stringify(detail)) stageTake(activeTake, detail, performance.now());
   });
   document.addEventListener('piano:midi-practice', ({ detail: { now, logged, state } }) => {
     const take = activeTake;
-    if (!take) return;
+    if (!take || take.stopped || journalBlocked) return;
     let captured = false;
     for (const { data: [status, a, b], bar, result, position, expected } of logged) {
       const kind = status & 0xf0;
@@ -416,12 +490,18 @@
         if (take.pedal.get(status) === b) continue;
         take.pedal.set(status, b);
       } else if (kind !== 0x80 && kind !== 0x90 && !(kind === 0xb0 && [120, 123].includes(a))) continue;
+      const buffered = [...pendingTakes].reduce((count, item) => count + item.events.length + (item.packet?.events.length ?? 0), 0);
+      if (buffered >= MAX_BUFFERED_EVENTS) {
+        journalLoss = 'Der Zwischenspeicher ist voll. Weitere MIDI-Ereignisse konnten nicht aufgezeichnet werden.';
+        journalWarning();
+        break;
+      }
       const attack = kind === 0x90 && b > 0;
-      take.events.push([Math.max(0, Math.round(now - take.origin)), status, a, b, bar, attack ? result : null, position,
-        attack && Array.isArray(expected) ? expected.join(',').slice(0, 64) : null]);
+      take.events.push([elapsedAt(take, now), status, a, b, bar, attack ? result : null, position,
+        attack && Array.isArray(expected) && expected.length ? expected.join(',') : null]);
       captured = true;
     }
-    if (captured) stageTake(take, state);
+    if (captured) stageTake(take, state, now);
   });
 
   function flushJournal() { return Promise.all([...pendingTakes].map(flushTake)); }
@@ -430,15 +510,21 @@
 
   // ---- best-effort diagnostics -------------------------------------------
 
+  // Match server/diagnostics.mjs; the limit is UTF-8 bytes of the full JSON body.
+  const DIAGNOSTIC_JSON_LIMIT = 16 * 1024, DIAGNOSTIC_MAX_BATCH = 32;
+  const diagnosticEncoder = new TextEncoder();
   const diagnosticsQueue = [];
   let diagnosticsBusy = false, diagnosticsTimer = 0;
   function diagnose(type, message, detail) {
-    if (!session?.authed) return;
-    diagnosticsQueue.push({
+    const accountId = session?.accountId;
+    if (!session?.authed || !/^[a-f0-9]{32}$/.test(accountId ?? '')) return;
+    const event = {
       type,
+      at: new Date().toISOString(),
       message: message === undefined ? undefined : String(message).slice(0, 300),
-      detail: detail === undefined ? undefined : JSON.stringify(detail).slice(0, 1000),
-    });
+      detail: detail === undefined ? undefined : JSON.stringify(detail)?.slice(0, 1000),
+    };
+    diagnosticsQueue.push({ accountId, event, bytes: diagnosticEncoder.encode(JSON.stringify(event)).length });
     if (diagnosticsQueue.length >= 10) void flushDiagnostics();
     else if (!diagnosticsTimer) diagnosticsTimer = setTimeout(flushDiagnostics, 4000);
   }
@@ -447,8 +533,19 @@
     diagnosticsTimer = 0;
     if (diagnosticsBusy || !diagnosticsQueue.length) return;
     diagnosticsBusy = true;
-    const events = diagnosticsQueue.splice(0, 32);
-    try { await api('diagnostics', { method: 'POST', json: { events }, keepalive: events.length <= 4, signal: AbortSignal.timeout(8000) }); }
+    const { accountId } = diagnosticsQueue[0];
+    const events = [];
+    let bytes = diagnosticEncoder.encode(JSON.stringify({ accountId, events })).length;
+    for (const entry of diagnosticsQueue) {
+      const size = entry.bytes + (events.length ? 1 : 0); // Comma between array elements.
+      if (entry.accountId !== accountId || bytes + size > DIAGNOSTIC_JSON_LIMIT || events.length === DIAGNOSTIC_MAX_BATCH) break;
+      events.push(entry.event);
+      bytes += size;
+    }
+    diagnosticsQueue.splice(0, events.length || 1);
+    try {
+      if (events.length) await api('diagnostics', { method: 'POST', json: { accountId, events }, keepalive: events.length <= 4, signal: AbortSignal.timeout(8000) });
+    }
     catch { /* Diagnostics must never disturb practice. */ }
     finally {
       diagnosticsBusy = false;
@@ -471,10 +568,62 @@
 
   function showJournal() {
     const contents = el('div', { class: 'journal-stats', 'aria-live': 'polite' });
+    const recovery = el('div', { class: 'journal-recovery' });
     const download = el('a', { class: 'linklike', href: 'api/practice/export', download: 'uebungsdaten.json', text: 'Übungsdaten exportieren (JSON)' });
-    const dialog = sheet('Übestatistik', [contents, download,
+    const dialog = sheet('Übestatistik', [contents, download, recovery,
       el('p', { class: 'sheet-intro', text: 'Der Export enthält deine MIDI-Ereignisse. Nichts wird automatisch an einen KI-Dienst gesendet.' })]);
     dialog.classList.add('wide');
+    const accountId = session.accountId;
+    const recoveryStatus = el('p', { class: 'sheet-status', role: 'status' });
+    let revision;
+    const backup = el('button', { type: 'button', class: 'subtle', text: 'Sicherung herunterladen', onclick: async () => {
+      revision = undefined;
+      backup.disabled = clear.disabled = true;
+      recoveryStatus.textContent = 'Sicherung wird vorbereitet …';
+      try {
+        const response = await fetch('api/practice/export', { headers: { 'x-practice-account': accountId }, signal: AbortSignal.timeout(30000) });
+        if (!response.ok || !response.headers.get('etag')) throw new Error('Die Sicherung konnte nicht geladen werden.');
+        const url = URL.createObjectURL(await response.blob());
+        const link = el('a', { hidden: true, href: url, download: 'practice-journal.json' });
+        dialog.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        revision = response.headers.get('etag');
+        clear.disabled = false;
+        recoveryStatus.textContent = 'Prüfe, ob die Sicherungsdatei gespeichert wurde, bevor du den Speicher leerst.';
+      } catch (error) { recoveryStatus.textContent = error.message; }
+      finally { backup.disabled = false; }
+    } });
+    const clear = el('button', { type: 'button', class: 'subtle danger', disabled: true, text: 'Gespeicherte Übungsdaten leeren', onclick: async () => {
+      if (!revision || !confirm('Hast du die Sicherungsdatei gespeichert? Deine gespeicherten Übungsdaten, Statistik und Fortsetzungspositionen werden gelöscht.')) return;
+      backup.disabled = clear.disabled = true;
+      try {
+        const { generation } = await api('practice/clear', { method: 'POST', json: { accountId, revision } });
+        ++resumeRequest;
+        journalGeneration = generation;
+        journalGenerationKnown = true;
+        journalQuota = '';
+        for (const take of pendingTakes) {
+          if (take.paused !== 'practice_account_full') continue;
+          rollTake(take, undefined, take.packet?.events);
+          take.generation = generation;
+          take.needsGeneration = false;
+          take.paused = '';
+        }
+        recoveryStatus.textContent = 'Der gespeicherte Übungsverlauf wurde geleert.';
+        journalWarning();
+        await load();
+        refreshResume();
+      } catch (error) { recoveryStatus.textContent = error.message; }
+      finally { revision = undefined; clear.disabled = true; backup.disabled = false; }
+    } });
+    function showRecovery() {
+      const manage = !journalBlocked && el('details', { open: !!journalQuota },
+        el('summary', { text: journalQuota ? 'Übungsspeicher voll' : 'Übungsspeicher verwalten' }),
+        el('p', { class: 'sheet-intro', text: 'Sichere deine Daten und leere den Speicher nur, wenn du den gespeicherten Verlauf löschen willst.' }), backup, clear);
+      recovery.replaceChildren(...[manage, recoveryStatus].filter(Boolean));
+    }
     function section(title, rows) {
       return el('section', {}, el('h3', { text: title }),
         rows.length ? el('ul', { class: 'catalogue' }, rows) : el('p', { class: 'sheet-intro', text: 'Noch keine Anschläge aufgezeichnet.' }));
@@ -484,17 +633,19 @@
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
       try {
         await flushJournal();
+        showRecovery();
         const { days, pieces, idleGapMs } = await api(`practice/stats?tz=${encodeURIComponent(zone)}`);
         const entry = (title, row, cue) => el('li', {}, el('strong', { text: title }),
           el('span', { class: 'journal-total', text: totals(row) }), cue ? el('p', { class: 'sheet-intro', text: cue }) : null);
-        contents.replaceChildren(
+        contents.replaceChildren(...[
           section('Pro Tag', days.map(row => entry(row.day.split('-').reverse().join('.'), row))),
           section('Pro Stück', pieces.map(row => {
             const hotspot = row.wrongBars?.filter(marker => marker.count >= 2).sort((a, b) => b.count - a.count)[0];
             return entry(row.title, row, hotspot ? `Takt ${hotspot.bar}: ${hotspot.count} Hinweise im Wartemodus. Spiele die Stelle einmal langsam ohne Warten.` : null);
           })),
           el('p', { class: 'sheet-intro', text: `Übezeit ist aus Anschlägen geschätzt. Abstände über ${idleGapMs / 1000} Sekunden zählen nicht dazu.` }),
-          [...pendingTakes].some(take => take.error) ? el('p', { class: 'sheet-error', text: 'Nicht gespeicherte Übungsdaten fehlen in dieser Statistik und im Export.' }) : null);
+          [...pendingTakes].some(take => take.error) || journalBlocked || journalLoss
+            ? el('p', { class: 'sheet-error', text: 'Nicht gespeicherte Übungsdaten fehlen in dieser Statistik und im Export.' }) : null].filter(Boolean));
       } catch (error) {
         contents.replaceChildren(el('p', { class: 'sheet-error', text: error.message }),
           el('button', { class: 'subtle', type: 'button', text: 'Erneut versuchen', onclick: load }));
@@ -604,7 +755,8 @@
     try {
       session = await api('session', { signal: controller.signal });
       if (session?.mode !== 'hosted' || typeof session.authed !== 'boolean' || typeof session.setup !== 'boolean'
-        || (session.authed && (typeof session.username !== 'string' || !session.username || !['admin', 'user'].includes(session.role)))) {
+        || (session.authed && (typeof session.username !== 'string' || !session.username || !['admin', 'user'].includes(session.role)
+          || typeof session.accountId !== 'string' || !/^[a-f0-9]{32}$/.test(session.accountId)))) {
         throw new Error('Ungültige Sitzungsantwort.');
       }
     } catch {
@@ -621,7 +773,7 @@
     enterPracticeChrome();
     showCatalog();
     catalogHeading.focus();
-    refreshResume();
+    initialResume = refreshResume();
     refreshCatalog();
     refreshRecent();
   }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0 – 2026-12-30
+
+- Docker Compose ist jetzt der klare Schwerpunkt von README, Betriebsanleitung und Release. Die einzelne HTML-Datei bleibt als Offline-Download verfügbar. CI prüft die gehostete Einrichtung und einen Neustart ohne erneute Einrichtung im schreibgeschützten Container.
+- **Übepult verlässlicher:** Wischen und Bereichswechsel behalten die genaue Taktposition; Pausen im stillen Tempo und im Takt bestätigte frühe Anschläge werden gespeichert. „Weiterüben“ ordnet Stücke nach Übezeit statt nach Ankunftszeit der Speicherung.
+- **Übungsdaten und Diagnose:** Erwartete Töne werden vollständig gespeichert. Volle Durchläufe werden in einem neuen Durchlauf fortgesetzt; bei vollem Konto gibt es eine sichtbare Sicherung und bewusstes Leeren. Protokoll- und Diagnoseschreibvorgänge bleiben auch nach einem Kontowechsel im selben Browser dem ursprünglichen Konto zugeordnet.
+- **Konten entfernen:** Übungsverlauf, Diagnose und persönliche Fingersatz-Korrekturen eines gelöschten Kontos werden nach `data/retired-accounts/` verschoben statt im aktiven Datenbestand stehen gelassen. Der Vorgang wird bei einem Neustart fortgesetzt.
+- **Fingersatz:** Verspätete Antworten oder Speicherungen verändern nicht mehr das falsch geöffnete Stück; aufeinanderfolgende Korrekturen derselben Note bleiben geordnet. Ein beschädigter Fingersatz-Speicher blockiert nicht mehr Anmeldung und Üben. Der Schalter bleibt in der Klaviatur-Ansicht erreichbar; widersprüchliche Ziffern beider Hände werden auf der gemeinsamen Taste nicht stillschweigend zu einer Ziffer.
+- **Anhören:** Der Pedalausklang am Stückende bleibt hörbar, der Stimmenbegrenzer verwirft keine fällige Note unnötig, und eine unterbrochene Tonwiedergabe lässt sich nach der Meldung sauber neu starten.
+
 ## 1.7.0 – 2026-12-30
 
 - **Übungsprotokoll mit Erwartungshorizont:** Jeder Anschlag im Wartemodus protokolliert jetzt zusätzlich, **welche Töne die App an dieser Stelle erwartet hat**. Damit lässt sich später belegen, ob ein „falsch“ am Spieler oder an der App lag. Jeder Durchlauf nennt zudem App-Version und verbundene MIDI-Eingänge (`context`); der JSON-Export trägt jetzt Version 2 mit erweitertem Feldschema.

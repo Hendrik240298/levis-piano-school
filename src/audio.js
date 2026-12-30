@@ -1,5 +1,6 @@
 globalThis.ReferenceAudio = (() => {
   const lead = 0.035, lookahead = 0.1, interval = 25, maxVoices = 48;
+  const maxScheduledVoices = 2 * maxVoices;
 
   return class ReferenceAudio {
     #context;
@@ -62,9 +63,16 @@ globalThis.ReferenceAudio = (() => {
         for (let passes = 0; passes < 8; passes++) {
           const from = base + cycle * duration, boundary = base + (cycle + 1) * duration;
           while (index < entries.length && from + entries[index].start <= horizon) {
-            const n = entries[index++];
+            const n = entries[index];
             const when = Math.max(floor, from + n.start);
-            this.#voice(run, n, when, Math.min(boundary, from + n.end), boundary, when - (from + n.origin));
+            const end = Math.min(boundary, from + n.end);
+            if (end - when >= 0.000001 && this.#hasVoiceAt(run, when)) {
+              // Keep the original cursor, not a second queue, if Web Audio still
+              // owns too many nodes. The next pump can retry after cleanup.
+              if (run.voices.size >= maxScheduledVoices) return;
+              this.#voice(run, n, when, end, boundary, when - (from + n.origin));
+            }
+            index++;
           }
           if (index < entries.length) return;
           if (!loop) return finish();
@@ -115,8 +123,18 @@ globalThis.ReferenceAudio = (() => {
       return this.#instrument;
     }
 
+    #hasVoiceAt(run, when) {
+      if (run.voices.size < maxVoices) return true;
+      // Onsets are scheduled in order. Count only voices still sounding at
+      // this onset, including their release; onended may not have run yet.
+      let active = 0;
+      for (const voice of run.voices.values()) {
+        if (voice.end > when && ++active >= maxVoices) return false;
+      }
+      return true;
+    }
+
     #voice(run, note, when, end, boundary, age) {
-      if (end - when < 0.000001 || run.voices.size >= maxVoices) return;
       const ctx = this.#context, piano = this.#instrument;
       const oscillator = ctx.createOscillator(), envelope = ctx.createGain();
       const velocity = Math.max(1, Math.min(127, note.velocity ?? 80));

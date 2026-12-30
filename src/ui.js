@@ -39,7 +39,7 @@
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
   let tempoRate = 1;
-  let audio, listening = false, audioOffset = 0, listenRequest = 0;
+  let audio, audioSpan, audioPosition, listening = false, audioOffset = 0, listenRequest = 0;
   const EARLY_WINDOW_MS = 70;
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
   let waitTime = 0, waitRound = 0;
@@ -54,15 +54,15 @@
   const rowFirst = () => rows[page][0].bar.index;
   const rowLast = () => rows[page].at(-1).bar.index;
 
-  function snapshot() {
+  function snapshot(position = atMs) {
     const next = mode === 'wait' && !picking && !panning ? target() : null;
-    const position = next ? score.clock.toMs(next.raw) : atMs;
-    return { bar: (next?.bar ?? cursorBar()) + 1, positionMs: Math.floor(position),
+    const bar = next?.bar ?? Piano.barAt(score, score.clock.toTick(position));
+    return { bar: bar + 1, positionMs: Math.floor(next ? score.clock.toMs(next.raw) : position),
       loop: loop ? [loop.first + 1, loop.last + 1] : null, hand, mode, pace, rate: tempoRate };
   }
 
-  function checkpoint() {
-    if (hosted && practiceActive()) document.dispatchEvent(new CustomEvent('piano:checkpoint', { detail: snapshot() }));
+  function checkpoint(position) {
+    if (hosted && practiceActive()) document.dispatchEvent(new CustomEvent('piano:checkpoint', { detail: snapshot(position) }));
   }
 
   function drawKeyboard() {
@@ -113,9 +113,13 @@
     if (fingeringDigits) for (const note of notes) {
       const at = note.fingerIndex ?? note.index;
       const digit = at == null ? null : fingeringDigits[at];
-      if (digit && /^[1-5]$/.test(digit) && !fingers.has(note.pitch)) fingers.set(note.pitch, digit);
+      if (!digit || !/^[1-5]$/.test(digit)) continue;
+      if (!fingers.has(note.pitch)) fingers.set(note.pitch, digit);
+      // A shared key cannot choose between different fingers. The score still
+      // shows each hand's digit; a null stays ambiguous for this entire cue.
+      else if (fingers.get(note.pitch) !== digit) fingers.set(note.pitch, null);
     }
-    const signature = `${pitches.join(',')}:${[...down].join(',')}:${[...fingers].flat().join('')}`;
+    const signature = `${pitches.join(',')}:${[...down].join(',')}:${JSON.stringify([...fingers])}`;
     if (signature === lastKeys) return;
     lastKeys = signature;
     for (const [pitch, key] of keys) {
@@ -143,7 +147,10 @@
     return Math.min(paneHeightFit(available), widthCap);
   }
 
-  function layout(bar) {
+  function layout(bar, syncPan = true) {
+    // A native scroll offset can change before its scroll event is delivered.
+    // Capture it against the old engraving, before replacing the scroller.
+    if (syncPan && commitPan()) bar = cursorBar();
     const css = getComputedStyle(elScore);
     // Keep measure navigation usable while the staff is hidden from view.
     const w = paneScore.hidden ? panes.clientWidth : elScore.clientWidth;
@@ -169,12 +176,15 @@
     } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand, null, fingeringDigits, fingeringCustom)}</div>`;
     drawn = {
       cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.firstElementChild,
-      strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'), programLeft: 0,
+      strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'),
+      stream, knownLeft: 0,
     };
     if (drawn.scroller) {
       const scroller = drawn.scroller;
       scroller.addEventListener('scroll', readPan, { passive: true });
-      scroller.addEventListener('scrollend', settlePan);
+      scroller.addEventListener('scrollend', e => {
+        if (e.currentTarget === drawn?.scroller) settlePan();
+      });
       mountStrip();
     } else {
       drawn.line.classList.toggle('can-swipe', drawn.line.scrollWidth <= drawn.line.clientWidth + 1);
@@ -247,10 +257,12 @@
     panTimer = setTimeout(settlePan, 160);
   }
 
-  function readPan(e) {
-    if (!practiceActive() || paneScore.hidden || e.currentTarget !== drawn.scroller) return;
-    const left = drawn.scroller.scrollLeft;
-    if (!panning && Math.abs(left - drawn.programLeft) < 0.5) return;
+  function samplePan(scroller = drawn?.scroller) {
+    if (!scroller || scroller !== drawn?.scroller || drawn.stream !== stream
+      || !practiceActive() || paneScore.hidden || view !== 'scroll') return;
+    const left = scroller.scrollLeft;
+    if (Math.abs(left - drawn.knownLeft) < 0.5) return;
+    drawn.knownLeft = left;
     if (!panning) {
       panning = true;
       stop(false);
@@ -264,18 +276,30 @@
     atMs = score.clock.toMs(tick);
     drawn.strip.style.transform = '';
     suppressTapUntil = performance.now() + 300;
+    return true;
+  }
+
+  function trackPan(scroller) {
+    if (!samplePan(scroller)) return false;
     schedulePanEnd();
-    paint();
+    return true;
+  }
+
+  function readPan(e) {
+    if (trackPan(e.currentTarget)) paint();
+  }
+
+  function commitPan() {
+    samplePan();
+    if (!panning) return;
+    cancelPan();
+    if (mode === 'wait' && !picking) reseedWait(cursorBar(), true);
+    if (!picking) checkpoint();
+    return true;
   }
 
   function settlePan() {
-    if (!panning) return;
-    clearTimeout(panTimer);
-    panTimer = 0;
-    panning = false;
-    if (mode === 'wait' && !picking) reseedWait(cursorBar(), true);
-    paint();
-    if (!picking) checkpoint();
+    if (commitPan()) paint();
   }
 
   function reveal(x) {
@@ -294,8 +318,8 @@
       if (panning) return;
       const position = drawn.offset + x - stream.start;
       if (Math.abs(drawn.scroller.scrollLeft - position) >= 0.5) drawn.scroller.scrollLeft = position;
-      drawn.programLeft = drawn.scroller.scrollLeft;
-      drawn.strip.style.transform = `translateX(${drawn.programLeft - position}px)`;
+      drawn.knownLeft = drawn.scroller.scrollLeft;
+      drawn.strip.style.transform = `translateX(${drawn.knownLeft - position}px)`;
       return;
     }
     drawn.cursor.setAttribute('x1', x);
@@ -431,39 +455,81 @@
     checkpoint();
   }
 
-  function sampleTempo(now) {
+  function tempoPosition(now, range = span) {
     const elapsed = listening ? audioOffset + audio.elapsed() : now - origin;
-    const pos = Piano.tempoFrame(elapsed, span, !!loop, tempoRate);
-    atMs = pos.ms;
+    return Piano.tempoFrame(elapsed, listening ? audioSpan : range, !!loop, tempoRate);
+  }
+
+  function sampleTempo(now) {
+    const pos = tempoPosition(now);
+    if (listening) audioPosition = pos.ms;
+    // Let the reference ring out without moving the notation past the last bar.
+    atMs = Math.min(pos.ms, span.end);
     finished = pos.ended;
     showBar(Piano.barAt(score, score.clock.toTick(atMs)));
   }
 
   function frame(now) {
+    if (trackPan()) { paint(); return; }
     sampleTempo(now);
     if (finished) stop(); else raf = requestAnimationFrame(frame);
     paint();
   }
 
   function toggleTransport() {
-    if (running) { stop(); paint(); return; }
+    if (running) {
+      const wasListening = listening;
+      if (!commitPan()) {
+        sampleTempo(performance.now());
+        stop();
+        if (!wasListening) checkpoint();
+      }
+      paint();
+      return;
+    }
     if (mode !== 'tempo' || picking) return;
+    commitPan();
     ++listenRequest;
     startTempo(false);
   }
 
-  function startAudio() {
-    audioOffset = (atMs - span.start) / tempoRate;
-    audio.start({ notes: score.timed, span, position: atMs, rate: tempoRate, loop: !!loop, hand });
+  function referenceSpan() {
+    if (loop) return span;
+    const end = score.timed.reduce((end, note) => hand === 'both' || hand === note.hand
+      ? Math.max(end, note.soundEnd ?? note.end) : end, span.end);
+    return { start: span.start, end };
+  }
+
+  function startAudio(position, range = referenceSpan()) {
+    audioSpan = range;
+    audioPosition = Math.min(position, range.end);
+    audioOffset = (audioPosition - range.start) / tempoRate;
+    audio.start({ notes: score.timed, span: range, position: audioPosition, rate: tempoRate, loop: !!loop, hand });
+  }
+
+  function showAudioError(error) {
+    const message = String(error?.message ?? error);
+    $('audio-error').hidden = false;
+    text($('audio-error'), `Anhören nicht möglich: ${message}. Zum Wiederholen erneut „Anhören“ wählen.`);
+    if (hosted) document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'audio', message: message.slice(0, 300) } }));
+  }
+
+  function restartAudio() {
+    try { startAudio(audioPosition); }
+    catch (error) {
+      stop();
+      showAudioError(error);
+    }
   }
 
   function startTempo(withAudio) {
     cancelPan();
-    if (atMs < span.start || atMs >= span.end - 0.00001) atMs = span.start;
+    const range = withAudio ? referenceSpan() : span;
+    if (atMs < range.start || atMs >= range.end - 0.00001 || (withAudio && finished && atMs >= span.end - 0.00001)) atMs = range.start;
     finished = false; feedback = 'waiting';
     const now = performance.now();
     origin = Piano.tempoOrigin(now, atMs, span, tempoRate);
-    if (withAudio) startAudio();
+    if (withAudio) startAudio(atMs, range);
     listening = withAudio;
     running = true;
     paintTransport();
@@ -488,9 +554,7 @@
     } catch (error) {
       if (request !== listenRequest) return;
       audio?.stop();
-      $('audio-error').hidden = false;
-      text($('audio-error'), `Anhören nicht möglich: ${error.message}`);
-      if (hosted) document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'audio', message: String(error.message).slice(0, 300) } }));
+      showAudioError(error);
       if (drawn) paint();
     }
   });
@@ -498,6 +562,7 @@
   for (const button of document.querySelectorAll('[data-rate]')) button.addEventListener('click', () => {
     const next = Number(button.dataset.rate);
     if (next === tempoRate || mode !== 'tempo') return;
+    const wasListening = listening;
     if (running) {
       const now = performance.now();
       sampleTempo(now);
@@ -505,10 +570,10 @@
       else origin = Piano.tempoOrigin(now, atMs, span, next);
     }
     tempoRate = next;
-    if (listening) startAudio();
+    if (listening) restartAudio();
     for (const b of document.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed', String(b === button));
     paint();
-    if (!listening) checkpoint();
+    if (!wasListening) checkpoint();
   });
 
   function paintRange() {
@@ -573,6 +638,7 @@
     fingeringCustom = null;
     fingeringRequest++;
     $('fingering').setAttribute('aria-pressed', 'false');
+    $('fingering').title = 'Fingersatz-Vorschläge einblenden';
     $('fingering').disabled = false;
     $('fingering-status').hidden = true;
     stream = Engraver.stream(score);
@@ -624,7 +690,7 @@
     if (travelRaf) return;
     travelRaf = requestAnimationFrame(now => {
       travelRaf = 0;
-      updateTravel(now);
+      if (!trackPan()) updateTravel(now);
       paint();
     });
   }
@@ -649,13 +715,13 @@
     } else if (result && !(result === 'waiting' && feedback === 'early')) feedback = result;
   }
 
-  function updateTravel(now) {
+  function updateTravel(now, followDisplay = true) {
     if (!travel) return 0;
     const pos = Piano.waitFrame(now - travelStart, travel);
     atMs = pos.ms;
     waitTime = travel.to - pos.remaining;
     if (pos.remaining > 0) {
-      showBar(Piano.barAt(score, score.clock.toTick(atMs)));
+      if (followDisplay) showBar(cursorBar());
       queueTravel();
       return pos.remaining;
     }
@@ -663,11 +729,13 @@
     const pending = buffered;
     cancelTravel();
     const step = target();
-    showBar(step ? step.bar : cursorBar());
+    if (followDisplay) showBar(step ? step.bar : cursorBar());
     if (!step) { feedback = 'done'; finished = true; return 0; }
     if (pending) {
-      waitAnswer(practice.confirmBuffered(), due);
-      if (travel) return updateTravel(now);
+      const result = practice.confirmBuffered();
+      waitAnswer(result, due);
+      if (result === 'advance' || result === 'done') checkpoint();
+      if (travel) return updateTravel(now, followDisplay);
     }
     return 0;
   }
@@ -675,10 +743,13 @@
   function receive(data, source) {
     if (!practiceActive() || data.length < 3) return;
     const fromMidi = source.startsWith('midi:');
-    if (fromMidi && midiChoice !== 'all' && source !== `midi:${midiChoice}`) return;
+    // Web MIDI can deliver the same hardware message to several open tabs.
+    if (fromMidi && (document.hidden || !document.hasFocus()
+      || (midiChoice !== 'all' && source !== `midi:${midiChoice}`))) return;
     const now = performance.now();
     const events = fromMidi ? midiNotes.route(data, source, now) : [{ data, source }];
     if (!events.length) return;
+    trackPan();
     const kind = data[0] & 0xf0, channel = data[0] & 15;
     let result = null;
     const matched = hosted && fromMidi ? new Map() : null;
@@ -866,11 +937,12 @@
   });
   for (const button of document.querySelectorAll('[data-hand]')) button.addEventListener('click', () => {
     if (hand === button.dataset.hand) return;
+    const wasListening = listening;
     const bar = currentBar();
     hand = button.dataset.hand;
     for (const b of document.querySelectorAll('[data-hand]')) b.setAttribute('aria-pressed', String(b === button));
     timeline = Piano.makeTimeline(score, hand);
-    if (listening) startAudio();
+    if (listening) restartAudio();
     reseedWait(bar);
     feedback = 'waiting';
     if (mode === 'wait') {
@@ -878,7 +950,7 @@
       if (!picking && target()) { viewBar = target().bar; page = rowByBar[viewBar]; }
     }
     draw(); paint();
-    if (!listening) checkpoint();
+    if (!wasListening) checkpoint();
   });
   for (const button of document.querySelectorAll('[data-mode]')) button.addEventListener('click', () => {
     if (mode === button.dataset.mode) return;
@@ -906,6 +978,8 @@
   $('choose').addEventListener('click', () => $('file').click());
   if (hosted) {
     const button = $('fingering'), status = $('fingering-status');
+    const unavailable = 'Persönlicher Fingersatz ist nicht verfügbar.';
+    const showStatus = message => { text(status, message); status.hidden = false; };
     const resolveFingering = value => {
       const chars = value.digits ? [...value.digits] : null;
       const custom = new Set();
@@ -932,63 +1006,97 @@
     button.addEventListener('click', async () => {
       if (!record) return;
       status.hidden = true;
-      if (fingeringDigits) { show(null); return; }
+      if (fingeringDigits) {
+        fingeringRequest++;
+        closeFingerPicker();
+        show(null);
+        return;
+      }
       const opened = record, request = ++fingeringRequest;
       button.disabled = true;
       try {
         if (!opened.fingering) {
+          opened.fingeringRead = request;
           const response = await fetch(`api/music/${encodeURIComponent(opened.id)}/fingering`, { signal: AbortSignal.timeout(10000) });
+          if (response.status === 503) {
+            if (request === fingeringRequest) showStatus(unavailable);
+            return;
+          }
           if (!response.ok) throw new Error('Fingersatz konnte nicht geladen werden.');
           const value = await response.json();
           if (value?.digits !== null && (typeof value?.digits !== 'string'
             || value.digits.length !== opened.score.timed.length || !/^[0-5]+$/.test(value.digits))) throw new Error('Ungültiger Fingersatz.');
           if (value?.overrides != null && (typeof value.overrides !== 'object' || Array.isArray(value.overrides))) throw new Error('Ungültiger Fingersatz.');
+          if (opened.fingeringRead !== request) return;
           opened.fingering = value;
         }
         if (request !== fingeringRequest) return;
         const { digits, reason } = opened.fingering;
         if (digits) { const resolved = resolveFingering(opened.fingering); show(resolved.digits, resolved.custom); }
-        else {
-          text(status, reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
-            : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
-          status.hidden = false;
-        }
+        else showStatus(reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
+          : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
       } catch {
         if (request !== fingeringRequest) return;
-        text(status, 'Fingersatz konnte nicht geladen werden. Tippe erneut, um es noch einmal zu versuchen.');
-        status.hidden = false;
+        showStatus('Fingersatz konnte nicht geladen werden. Tippe erneut, um es noch einmal zu versuchen.');
       } finally { if (request === fingeringRequest) button.disabled = false; }
     });
 
     // ---- personal finger overrides --------------------------------------
+    const fingerWrites = new Map();
     let fingerPicker = null;
     function closeFingerPicker() {
       fingerPicker?.remove();
       fingerPicker = null;
     }
-    async function saveFinger(index, finger) {
+    function saveFinger(index, finger) {
       const opened = record;
-      if (!opened?.fingering) return;
+      if (!opened?.fingering || !fingeringDigits) return;
       status.hidden = true;
-      try {
-        const response = await fetch(`api/music/${encodeURIComponent(opened.id)}/fingering`, {
-          method: 'POST', signal: AbortSignal.timeout(8000), headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ index, finger }),
-        });
-        if (!response.ok) throw new Error('nicht gespeichert');
+      let pending = fingerWrites.get(opened.id);
+      if (!pending) fingerWrites.set(opened.id, pending = { opened, notes: new Map() });
+      const latest = { finger, request: fingeringRequest };
+      const writing = pending.notes.get(index);
+      if (writing) { writing.latest = latest; return; }
+      const note = { latest };
+      pending.notes.set(index, note);
+      flushFinger(pending, index, note);
+    }
+    async function flushFinger({ opened, notes }, index, note) {
+      let choice, confirmed, message;
+      // One in-flight write per note. A view change must not abort it or let
+      // a newer choice overtake it; keep only the latest waiting choice.
+      do {
+        choice = note.latest;
+        const { finger } = choice;
+        message = 'Fingersatz konnte nicht gespeichert werden. Bitte erneut versuchen.';
+        try {
+          const response = await fetch(`api/music/${encodeURIComponent(opened.id)}/fingering`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ index, finger, account: opened.fingering.account }),
+          });
+          if (response.ok) { confirmed = finger; message = ''; }
+          else if (response.status === 503) message = unavailable;
+        } catch { /* The current view can offer a retry below. */ }
+      } while (choice !== note.latest);
+      notes.delete(index);
+      if (!notes.size) fingerWrites.delete(opened.id);
+      // Update the cache even when the overlay is hidden or another piece is
+      // open, but do not paint another score or re-enable a hidden overlay.
+      if (confirmed !== undefined) {
         opened.fingering.overrides ??= {};
-        if (finger === null) delete opened.fingering.overrides[index];
-        else opened.fingering.overrides[index] = finger;
+        if (confirmed === null) delete opened.fingering.overrides[index];
+        else opened.fingering.overrides[index] = confirmed;
+        if (record !== opened || !fingeringDigits) return;
         const resolved = resolveFingering(opened.fingering);
         show(resolved.digits, resolved.custom);
-      } catch {
-        text(status, 'Fingersatz konnte nicht gespeichert werden. Bitte erneut versuchen.');
-        status.hidden = false;
       }
+      if (message && record === opened && fingeringDigits && choice.request === fingeringRequest) showStatus(message);
     }
     function openFingerPicker(box, index) {
       closeFingerPicker();
       const base = record?.fingering?.digits ?? '';
+      const pending = fingerWrites.get(record.id)?.notes.get(index)?.latest;
+      const selected = pending ? (pending.finger === null ? base[index] : String(pending.finger)) : fingeringDigits[index];
       const picker = document.createElement('div');
       picker.className = 'finger-picker';
       picker.setAttribute('role', 'dialog');
@@ -998,7 +1106,7 @@
         const option = document.createElement('button');
         option.type = 'button';
         option.textContent = String(finger);
-        option.setAttribute('aria-pressed', String(fingeringDigits[index] === String(finger)));
+        option.setAttribute('aria-pressed', String(selected === String(finger)));
         option.onclick = () => choose(finger);
         picker.append(option);
       }
@@ -1007,7 +1115,7 @@
       revert.className = 'subtle';
       revert.textContent = `Vorschlag${base[index] && base[index] !== '0' ? ` (${base[index]})` : ''}`;
       revert.title = 'Automatische Ziffer wiederherstellen';
-      revert.disabled = !fingeringCustom?.has(index);
+      revert.disabled = pending ? pending.finger === null : !fingeringCustom?.has(index);
       revert.onclick = () => choose(null);
       picker.append(revert);
       document.body.append(picker);
@@ -1035,7 +1143,9 @@
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
         width = elScore.clientWidth; // Reflow when the catalogue reveals practice, even at the previous width.
-        const entry = pieceCache.get(detail.id) ?? { id: detail.id, score: Piano.makeScore(Piano.readMidi(detail.bytes)) };
+        // Keep the same record as its pending writes even after LRU eviction.
+        const entry = pieceCache.get(detail.id) ?? fingerWrites.get(detail.id)?.opened
+          ?? { id: detail.id, score: Piano.makeScore(Piano.readMidi(detail.bytes)) };
         pieceCache.delete(detail.id);
         pieceCache.set(detail.id, entry);
         if (pieceCache.size > 6) pieceCache.delete(pieceCache.keys().next().value);
@@ -1043,9 +1153,19 @@
         detail.result = { ok: true };
       } catch (error) { detail.result = { ok: false, error: error.message }; }
     });
+    document.addEventListener('piano:save-checkpoint', () => {
+      if (!score || !practiceActive() || listening || picking) return;
+      // Leaving should save silent practice progress without repainting or
+      // turning an idle score or a reference-listening visit into a take.
+      const now = performance.now();
+      if (running) checkpoint(tempoPosition(now).ms);
+      else if (panning) checkpoint();
+      else if (travel && buffered && now >= travelStart + travel.duration) updateTravel(now, false);
+    });
     document.addEventListener('piano:close-score', () => {
       fingeringRequest++;
       closeFingerPicker();
+      fingeringDigits = fingeringCustom = null;
       record = null;
       stop();
       cancelPan();
@@ -1090,13 +1210,21 @@
   }
   function refreshMidiInputs() {
     const list = [...ports.values()];
+    if (midiChoice !== 'all' && !ports.has(midiChoice)) midiChoice = 'all';
+    if (hosted) {
+      const signal = { ports: list.map(port => port.name || 'Unbenannt'), choice: midiChoice };
+      const encoded = JSON.stringify(signal);
+      if (encoded !== lastMidiSignal) {
+        lastMidiSignal = encoded;
+        document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'midi-state', detail: signal } }));
+      }
+    }
     const picker = $('midi-picker');
     if (!list.length) {
       $('midi-box').hidden = true;
       midiState('idle', 'Kein Keyboard', 'Schließ dein Keyboard per USB an und tippe erneut auf diese Schaltfläche.');
       return;
     }
-    if (midiChoice !== 'all' && !ports.has(midiChoice)) midiChoice = 'all';
     const options = [new Option(`Alle Eingänge (${list.length})`, 'all'),
       ...list.map(port => new Option(port.name || 'Unbenannter MIDI-Eingang', port.id))];
     picker.replaceChildren(...options);
@@ -1107,14 +1235,6 @@
     if (chosen) midiState('connected', `${chosen.name || 'Keyboard'} verbunden`);
     else if (list.length === 1) midiState('connected', `${list[0].name || 'Keyboard'} verbunden`);
     else midiState('connected', `${list.length} MIDI-Eingänge verbunden`);
-    if (hosted) {
-      const signal = { ports: list.map(port => port.name || 'Unbenannt'), choice: midiChoice };
-      const encoded = JSON.stringify(signal);
-      if (encoded !== lastMidiSignal) {
-        lastMidiSignal = encoded;
-        document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'midi-state', detail: signal } }));
-      }
-    }
   }
   function syncInputs() {
     const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));
@@ -1216,10 +1336,14 @@
     if (practiceActive()) { practice.clearInput(); paint(); }
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden || (!running && !travel)) return;
-    const wasTraveling = !!travel;
-    stop();
-    if (wasTraveling && target()) showBar(target().bar);
+    if (!document.hidden || !practiceActive()) return;
+    midiNotes.clear();
+    practice.clearInput();
+    if (running || travel) {
+      const wasTraveling = !!travel;
+      stop();
+      if (wasTraveling && target()) showBar(target().bar);
+    }
     paint();
   });
 
@@ -1247,20 +1371,23 @@
       button.title = button.disabled ? `${name} sichtbar – mindestens ein Bereich bleibt offen` : `${name} ${pane.hidden ? 'einblenden' : 'ausblenden'}`;
     }
     $('loop-pick').disabled = paneScore.hidden;
-    $('fingering').hidden = !hosted || paneScore.hidden;
+    $('fingering').hidden = !hosted;
     applyPanes();
   }
   function togglePane(other) {
     const next = visiblePanes === 'both' ? other : 'both';
+    const scrubbed = commitPan();
     if (next === 'keys') {
       if (picking) togglePick();
-      else if (panning) settlePan();
+      else if (scrubbed) paint();
     }
     visiblePanes = next;
     applyPaneVisibility();
     savePanes();
     fitKeyboard();
-    resize(true);
+    // The old scroller may expose a stale offset when the score becomes visible.
+    // Its position was already read, if visible, before the toggle.
+    resize(true, false);
   }
   function savePanes() {
     try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop, zoom: userZoom, visiblePanes })); } catch { /* private mode */ }
@@ -1333,13 +1460,13 @@
 
   let width = elScore.clientWidth, height = elScore.clientHeight;
   if (!hosted) openScore('', Piano.makeScore(demo));
-  function resize(force = false) {
+  function resize(force = false, syncPan = true) {
     if (!practiceActive() || draggingPanes || paneScore.hidden) return;
     if (!force && width === elScore.clientWidth && height === elScore.clientHeight) return;
     width = elScore.clientWidth;
     height = elScore.clientHeight;
     const browsing = picking || (view === 'page' && mode === 'wait' && !travel);
-    layout(browsing ? (view === 'scroll' ? viewBar : rowFirst()) : cursorBar());
+    layout(browsing ? (view === 'scroll' ? viewBar : rowFirst()) : cursorBar(), syncPan);
     paint();
   }
   if (typeof ResizeObserver === 'function') {

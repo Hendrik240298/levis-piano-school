@@ -46,23 +46,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Validate Compose and build the image
         run: |
           docker compose config --quiet
           docker build --tag levis-piano-school:ci .
-      - name: Run the image with a read-only root and disposable data
+      - name: Exercise hosted setup and restart on a read-only root
         shell: bash
         run: |
           directory=$(mktemp -d)
           sudo chown 1000:1000 "$directory"
-          container=$(docker run --detach --read-only --cap-drop ALL \
-            --security-opt no-new-privileges:true \
-            --mount "type=bind,src=$directory,dst=/data" \
-            --env ALLOW_SETUP=true --publish 127.0.0.1::8086 levis-piano-school:ci)
-          trap 'docker logs "$container"; docker rm -f "$container"; sudo rm -rf -- "$directory"' EXIT
-          endpoint="http://$(docker port "$container" 8086/tcp)"
-          curl --retry 12 --retry-delay 1 --retry-connrefused --retry-all-errors --fail --silent --show-error \
-            "$endpoint/api/health" >/dev/null
-          test "$(docker exec "$container" id -u)" = 1000
-          page=$(curl --fail --silent --show-error "$endpoint/")
-          grep -q '<html lang="de" data-hosted="1">' <<< "$page"
+          container=''
+          cleanup() {
+            if [ -n "$container" ]; then
+              docker logs "$container" || true
+              docker rm -f "$container" || true
+            fi
+            sudo rm -rf -- "$directory"
+          }
+          trap cleanup EXIT
+          start() {
+            container=$(docker run --detach --read-only --cap-drop ALL \
+              --security-opt no-new-privileges:true \
+              --mount "type=bind,src=$directory,dst=/data" \
+              --env "ALLOW_SETUP=$1" --publish 127.0.0.1::8086 levis-piano-school:ci)
+            endpoint="http://$(docker port "$container" 8086/tcp)"
+            curl --retry 12 --retry-delay 1 --retry-connrefused --retry-all-errors \
+              --fail --silent --show-error "$endpoint/api/health" >/dev/null
+            test "$(docker exec "$container" id -u)" = 1000
+          }
+          export PIANO_SMOKE_KEY=$(openssl rand -hex 32)
+          start true
+          node scripts/smoke-hosted.mjs "$endpoint" setup
+          docker stop "$container"
+          docker rm "$container"
+          container=''
+          start false
+          node scripts/smoke-hosted.mjs "$endpoint" restart

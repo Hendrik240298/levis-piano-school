@@ -1,12 +1,11 @@
 name: levis-piano-school
 
-# Hosted variant: accounts (username + long key), shared MIDI/audio catalogue,
-# feedback markdown. Run from this folder: docker compose up -d --build
-# Data lives in ./data (users, invites, music/, plays.json, feedback.md, session.key).
+# Self-hosted practice app. See docs/deployment.md for setup and updates.
+# Back up the entire data directory, including private practice history.
 services:
   app:
     build: .
-    image: levis-piano-school:1.2.3
+    image: levis-piano-school:1.8.0
     container_name: levis-piano-school
     restart: unless-stopped
     ports:

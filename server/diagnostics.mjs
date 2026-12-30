@@ -25,26 +25,30 @@ export function createDiagnostics(dataDir, capBytes = MAX_DIAGNOSTIC_BYTES) {
     const at = new Date().toISOString();
     return events.map(event => JSON.stringify({
       at: event.at ?? at, type: event.type, message: event.message ?? null, detail: event.detail ?? null,
-    })).join('\n');
+    }));
   }
 
-  async function record(accountId, events) {
+  async function record(accountId, events, authorize) {
     if (!Array.isArray(events) || !events.length || events.length > MAX_BATCH || !events.every(validEvent)) {
       throw new RequestError(400, 'Ungültige Diagnosedaten.');
     }
     const file = path.join(directory, `${accountId}.jsonl`);
     const incoming = lines(events);
     await serialize(async () => {
-      let existing = '';
-      if (await fileInfo(file)) existing = await readFile(file, 'utf8');
-      let head = existing;
-      if (Buffer.byteLength(head, 'utf8') + Buffer.byteLength(incoming, 'utf8') > capBytes) {
-        // Trim whole oldest lines until the account is back under its cap.
-        const keep = existing.split('\n').filter(Boolean);
-        while (keep.length && Buffer.byteLength(keep.join('\n'), 'utf8') + Buffer.byteLength(incoming, 'utf8') > capBytes) keep.shift();
-        head = keep.length ? `${keep.join('\n')}\n` : '';
+      await authorize();
+      const existing = await fileInfo(file) ? (await readFile(file, 'utf8')).split('\n').filter(Boolean) : [];
+      const all = existing.concat(incoming);
+      // Keep the newest whole lines, counting the on-disk newline for each.
+      const keep = [];
+      let bytes = 0;
+      for (let i = all.length - 1; i >= 0; i--) {
+        const line = all[i], size = Buffer.byteLength(line) + 1;
+        if (size > capBytes) continue; // An individually oversized line cannot fit at all.
+        if (bytes + size > capBytes) break;
+        keep.push(`${line}\n`);
+        bytes += size;
       }
-      await atomicWrite(file, head + incoming + '\n');
+      await atomicWrite(file, keep.reverse().join(''));
     });
   }
 
