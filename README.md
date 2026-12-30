@@ -74,6 +74,7 @@ Das Beispiel bindet standardmäßig ausschließlich an `127.0.0.1:8087`; die Dat
 | **Mitlaufend / Zeilen** | Wechselt im Bedienfeld zwischen durchlaufender Notenzeile und Seitenumbruch; das Blättern der Zeilenansicht liegt in der Scroller-Zeile. |
 | **Einklappen** | Blendet Titelzeile und Bedienfeld aus, damit Noten und Klaviatur den ganzen Bildschirm nutzen. Der Zustand bleibt gespeichert. |
 | **Teiler ziehen** | Verschiebt die Aufteilung zwischen Notenblatt und Klaviatur; Doppeltipp auf den Teiler stellt die Mitte wieder her. Die Klaviatur behält dabei Klavier-Proportionen. |
+| **Noten- und Klaviersymbol** | Blenden den jeweiligen Bereich aus oder wieder ein. Ein Bereich bleibt immer sichtbar. Die Wahl bleibt gespeichert und die Schalter bleiben auch bei eingeklapptem Bedienfeld erreichbar. |
 | **⇅ Tauschen** | Legt die Klaviatur über oder unter das Notenblatt. |
 | **Zweifinger-Zoom** | Vergrößert oder verkleinert die Noten im Notenfeld; Doppeltipp aufs Notenblatt stellt die automatische Größe wieder her. |
 | **Taktregler / Taktfeld** | Springt direkt zu einem Takt; daneben stehen Fortschritt beziehungsweise Zeit, und **Von vorn** springt zum Anfang beziehungsweise Loop-Anfang. |

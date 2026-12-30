@@ -34,7 +34,8 @@
 /* Panes: score and keyboard share the remaining height. */
 .panes{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}.panes.keys-top{flex-direction:column-reverse}
 .pane{display:flex;flex-direction:column;min-height:0}.pane-score{flex:.5 1 0;min-height:118px;background:var(--paper)}.pane-keys{flex:.5 1 0;min-height:96px;background:#f9f8f0;position:relative;justify-content:center}
-.pane-divider{flex:0 0 auto;display:flex;align-items:center;gap:10px;height:28px;padding:0 clamp(10px,2.4vw,25px);background:#f3f5ed;border-block:1px solid #e0e1d6;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none}.pane-divider .grip{flex:1;height:3px;border-radius:2px;background:#c3c7b8}.pane-divider .icon{width:46px;height:26px;border-radius:5px}
+.pane-divider{flex:0 0 auto;display:flex;align-items:center;gap:10px;height:28px;padding:0 clamp(10px,2.4vw,25px);background:#f3f5ed;border-block:1px solid #e0e1d6;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none}.pane-divider .grip{flex:1;align-self:stretch;display:grid;align-items:center}.pane-divider .grip::before{content:"";height:3px;border-radius:2px;background:#c3c7b8}.pane-divider .icon{width:44px;height:26px;border-radius:5px}
+.panes.solo{flex-direction:column}.panes.solo .pane-divider{order:1;cursor:default}.pane-actions{display:flex;gap:2px;margin-inline-start:auto;cursor:default}.pane-toggle{color:var(--muted)}.pane-toggle[aria-pressed=true]{color:var(--green);background:var(--tint)}.pane-toggle:disabled{opacity:1}.pane-toggle svg{width:16px;height:16px}.pane-toggle .pane-off{display:none}.pane-toggle[aria-pressed=false] .pane-off{display:inline}.pane-divider :focus-visible{outline-offset:-2px}
 .score{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;justify-content:center;padding:10px clamp(8px,2.1vw,24px) 6px;overflow:hidden}.score-line{overscroll-behavior-x:contain}.score svg{display:block;color:var(--ink);margin:auto}.staff{stroke:var(--staff);stroke-width:1;vector-effect:non-scaling-stroke}.barline,.engrave-line{stroke:currentColor;fill:none}.barline{stroke-width:1;vector-effect:non-scaling-stroke}.engrave-line{stroke-width:1.2}.glyph{fill:currentColor}.muted-staff{opacity:.33}.measure-number{font:11px var(--mono);letter-spacing:.06em;fill:var(--muted)}.highlight{fill:#e2edde}.playhead{stroke:#5a815d;stroke-width:2;stroke-linecap:round;vector-effect:non-scaling-stroke}.notes.active{color:#2c6340}.measure-hit{cursor:pointer;outline:none}.measure-hit:focus-visible .measure-box{fill:none;stroke:var(--green);stroke-width:2;vector-effect:non-scaling-stroke}.measure-hit:hover .measure-number{fill:var(--green);text-decoration:underline}.measure-hit.is-loop>.measure-box{fill:#dce9d5;fill-opacity:.43}.measure-hit.is-loop>.measure-number{fill:#315b3c}.measure-hit.is-picked>.measure-box{fill:#bdd6b7;fill-opacity:.53}.tempo-cursor{stroke:#3e754b;stroke-width:2;stroke-linecap:round;vector-effect:non-scaling-stroke;pointer-events:none}
 .zoomer{position:relative;transform-origin:0 0}.zoom-stream{overflow:hidden}.zoom-page{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}.zoom-page .score-line{overflow:visible;margin:0 0 5px}
 .stream-score{position:relative;overflow:hidden;isolation:isolate;margin-bottom:0}.stream-score .stream-staff{position:absolute;inset:0 auto auto 0}.stream-strip{position:absolute;top:0;left:0;will-change:transform;visibility:hidden}.stream-guide{position:absolute;z-index:2;left:50%;width:2px;transform:translateX(-1px);border-radius:1px;pointer-events:none;background:#3e754b}.stream-score .measure-box{pointer-events:all}.stream-score .marker{pointer-events:none}
@@ -56,7 +57,7 @@ dialog.sheet{margin:auto;border:1px solid var(--line);border-radius:12px;backgro
 /* Only the hosted HTTP response opts in, before scripts run or the page paints. */
 html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hosted-practice){display:none}
 .hosted-version{color:var(--muted);font:.72rem/1.3 var(--mono);white-space:nowrap}.gate-card .hosted-version{align-self:flex-end;margin-top:3px}
-.practice-resume{margin:6px 0}.practice-resume .tile-action{width:fit-content;max-width:100%;padding:8px 12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.practice-resume{margin:6px 0}.resume-action{width:fit-content;max-width:100%;padding:8px 12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .journal-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.journal-stats>p{grid-column:1/-1}.journal-stats h3{margin:0 0 7px;font:650 .76rem var(--mono);color:var(--green)}.journal-stats li{overflow-wrap:anywhere}.journal-total{display:block;color:var(--muted);font-size:.84rem}
 </style>
 </head>
@@ -65,7 +66,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.4.0</small>
+    <small class="hosted-version" id="hosted-version">v1.4.1</small>
   </div>
 </section>
 <main class="app">
@@ -143,7 +144,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
           <select id="midi-picker"></select>
         </details>
       </div>
-      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.4.0</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
+      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.4.1</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
@@ -152,9 +153,13 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
     <section class="pane pane-score" id="pane-score" aria-label="Notenblatt">
       <div id="score" class="score" aria-label="Klaviernoten"></div>
     </section>
-    <div class="pane-divider" id="pane-divider" role="separator" aria-orientation="horizontal" aria-label="Aufteilung zwischen Notenblatt und Klaviatur" tabindex="0" title="Ziehen, um Notenblatt und Klaviatur zu teilen. Pfeiltasten für kleine Schritte, Doppeltipp stellt die Mitte wieder her.">
-      <span class="grip" aria-hidden="true"></span>
-      <button id="swap" class="icon" type="button" aria-label="Notenblatt und Klaviatur tauschen" title="Notenblatt und Klaviatur tauschen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M6.5 6.5 10 3l3.5 3.5M6.5 13.5 10 17l3.5-3.5"/></svg></button>
+    <div class="pane-divider" id="pane-divider">
+      <div class="grip" id="pane-grip" role="separator" aria-orientation="horizontal" aria-label="Aufteilung zwischen Notenblatt und Klaviatur" aria-valuemin="15" aria-valuemax="85" aria-valuenow="50" tabindex="0" title="Ziehen oder Pfeiltasten zum Teilen. Doppeltipp stellt die Mitte wieder her."></div>
+      <div class="pane-actions" role="group" aria-label="Sichtbare Übebereiche">
+        <button id="swap" class="icon" type="button" aria-label="Notenblatt und Klaviatur tauschen" title="Notenblatt und Klaviatur tauschen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M6.5 6.5 10 3l3.5 3.5M6.5 13.5 10 17l3.5-3.5"/></svg></button>
+        <button id="toggle-score" class="icon pane-toggle" type="button" aria-pressed="true" aria-controls="pane-score" aria-label="Notenblatt" title="Notenblatt ausblenden"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 13V4l5-1v6l-5 1"/><ellipse cx="8.5" cy="13.5" rx="2.5" ry="2"/><path class="pane-off" d="M3 3l14 14"/></svg></button>
+        <button id="toggle-keys" class="icon pane-toggle" type="button" aria-pressed="true" aria-controls="pane-keys" aria-label="Klaviatur" title="Klaviatur ausblenden"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><path d="M7.5 4.5v11m5-11v11M6 4.5v5h3v-5m2 0v5h3v-5"/><path class="pane-off" d="M3 3l14 14"/></svg></button>
+      </div>
     </div>
     <section class="pane pane-keys" id="pane-keys" aria-label="Klaviatur">
       <span id="key-names" class="key-chip" aria-live="polite"></span>
@@ -1151,8 +1156,11 @@ globalThis.ReferenceAudio = (() => {
 
   function layout(bar) {
     const css = getComputedStyle(elScore);
-    viewWidth = elScore.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-    paneContent = elScore.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+    // Keep measure navigation usable while the staff is hidden from view.
+    const w = paneScore.hidden ? panes.clientWidth : elScore.clientWidth;
+    const h = paneScore.hidden ? Math.max(118, (panes.clientHeight - divider.offsetHeight) * split) : elScore.clientHeight;
+    viewWidth = w - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    paneContent = h - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
     baseCur = baseZoom(paneContent);
     zoom = Math.max(0.3, Math.min(2.6, Math.min(baseCur * userZoom, paneHeightFit(paneContent))));
     effWidth = Math.max(180, Math.floor(viewWidth / zoom));
@@ -1251,7 +1259,7 @@ globalThis.ReferenceAudio = (() => {
   }
 
   function readPan(e) {
-    if (!practiceActive() || e.currentTarget !== drawn.scroller) return;
+    if (!practiceActive() || paneScore.hidden || e.currentTarget !== drawn.scroller) return;
     const left = drawn.scroller.scrollLeft;
     if (!panning && Math.abs(left - drawn.programLeft) < 0.5) return;
     if (!panning) {
@@ -2075,26 +2083,59 @@ globalThis.ReferenceAudio = (() => {
 
   // ---- practice screen layout: collapsible chrome, resizable panes --------
   const panes = $('panes'), paneScore = $('pane-score'), paneKeys = $('pane-keys'), divider = $('pane-divider');
+  const grip = $('pane-grip'), scoreToggle = $('toggle-score'), keysToggle = $('toggle-keys');
+  let visiblePanes = 'both';
   const clampSplit = value => Math.min(0.85, Math.max(0.15, value));
   function applyPanes() {
     panes.classList.toggle('keys-top', keysTop);
-    paneScore.style.flex = `${split} 1 0`;
-    paneKeys.style.flex = `${1 - split} 1 0`;
+    paneScore.style.flex = `${paneKeys.hidden ? 1 : split} 1 0`;
+    paneKeys.style.flex = `${paneScore.hidden ? 1 : 1 - split} 1 0`;
+    grip.setAttribute('aria-valuenow', String(Math.round(split * 100)));
+  }
+  function applyPaneVisibility() {
+    const solo = visiblePanes !== 'both';
+    paneScore.hidden = visiblePanes === 'keys';
+    paneKeys.hidden = visiblePanes === 'score';
+    panes.classList.toggle('solo', solo);
+    grip.hidden = $('swap').hidden = solo;
+    for (const [pane, button] of [[paneScore, scoreToggle], [paneKeys, keysToggle]]) {
+      button.setAttribute('aria-pressed', String(!pane.hidden));
+      button.disabled = solo && !pane.hidden;
+      const name = button.getAttribute('aria-label');
+      button.title = button.disabled ? `${name} sichtbar – mindestens ein Bereich bleibt offen` : `${name} ${pane.hidden ? 'einblenden' : 'ausblenden'}`;
+    }
+    $('loop-pick').disabled = paneScore.hidden;
+    applyPanes();
+  }
+  function togglePane(other) {
+    const next = visiblePanes === 'both' ? other : 'both';
+    if (next === 'keys') {
+      if (picking) togglePick();
+      else if (panning) settlePan();
+    }
+    visiblePanes = next;
+    applyPaneVisibility();
+    savePanes();
+    fitKeyboard();
+    resize(true);
   }
   function savePanes() {
-    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop, zoom: userZoom })); } catch { /* private mode */ }
+    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop, zoom: userZoom, visiblePanes })); } catch { /* private mode */ }
   }
   try {
     const saved = JSON.parse(localStorage.getItem('lps:panes') || 'null');
     if (saved && typeof saved.split === 'number') split = clampSplit(saved.split);
     if (saved) keysTop = !!saved.keysTop;
     if (saved && typeof saved.zoom === 'number') userZoom = Math.min(2.5, Math.max(0.4, saved.zoom));
+    if (saved && ['score', 'keys'].includes(saved.visiblePanes)) visiblePanes = saved.visiblePanes;
   } catch { /* fall back to defaults */ }
-  applyPanes();
+  applyPaneVisibility();
+  scoreToggle.addEventListener('click', () => togglePane('keys'));
+  keysToggle.addEventListener('click', () => togglePane('score'));
   if (typeof ResizeObserver === 'function') new ResizeObserver(fitKeyboard).observe($('pane-keys'));
 
   divider.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target.closest('#swap')) return;
+    if (visiblePanes !== 'both' || e.button !== 0 || e.target.closest('button')) return;
     divider.setPointerCapture(e.pointerId);
     draggingPanes = true;
   });
@@ -2115,7 +2156,7 @@ globalThis.ReferenceAudio = (() => {
   }
   divider.addEventListener('pointerup', endPaneDrag);
   divider.addEventListener('pointercancel', endPaneDrag);
-  divider.addEventListener('keydown', e => {
+  grip.addEventListener('keydown', e => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
     const step = e.key === 'ArrowUp' ? -0.05 : 0.05; // visual divider movement
@@ -2124,7 +2165,8 @@ globalThis.ReferenceAudio = (() => {
     savePanes();
     resize();
   });
-  divider.addEventListener('dblclick', () => {
+  divider.addEventListener('dblclick', e => {
+    if (visiblePanes !== 'both' || e.target.closest('button')) return;
     split = 0.5;
     applyPanes();
     savePanes();
@@ -2148,9 +2190,9 @@ globalThis.ReferenceAudio = (() => {
 
   let width = elScore.clientWidth, height = elScore.clientHeight;
   if (!hosted) openScore('', demo);
-  function resize() {
-    if (!practiceActive() || draggingPanes) return;
-    if (width === elScore.clientWidth && height === elScore.clientHeight) return;
+  function resize(force = false) {
+    if (!practiceActive() || draggingPanes || paneScore.hidden) return;
+    if (!force && width === elScore.clientWidth && height === elScore.clientHeight) return;
     width = elScore.clientWidth;
     height = elScore.clientHeight;
     const browsing = picking || (view === 'page' && mode === 'wait' && !travel);
@@ -2164,7 +2206,7 @@ globalThis.ReferenceAudio = (() => {
       // Rebuild outside observer delivery; the new score may resize its own container.
       queued = requestAnimationFrame(() => { queued = 0; resize(); });
     }).observe(elScore);
-  } else window.addEventListener('resize', resize);
+  } else window.addEventListener('resize', () => resize());
 })();
 </script>
 <script>
@@ -2360,7 +2402,7 @@ globalThis.ReferenceAudio = (() => {
   }
 
   function findTileAction(grid, id) {
-    return [...grid.children].find(node => node.dataset.id === id)?.querySelector('.tile-action');
+    return [...grid.children].find(node => node.dataset.id === id)?.querySelector('[data-piece-action]');
   }
 
   function replaceTiles(grid, items, recent = false) {
@@ -2406,7 +2448,7 @@ globalThis.ReferenceAudio = (() => {
       ? `${item.uploadedBy} · zuletzt gespielt ${timeLabel(at)} · ${formats(item.bytes)}`
       : `${item.uploadedBy} · ${dateLabel(item.uploadedAt)} · ${formats(item.bytes)}`;
     const isMidi = item.kind === 'midi';
-    const action = el('button', { class: 'tile-action', type: 'button',
+    const action = el('button', { class: 'tile-action', type: 'button', 'data-piece-action': '',
       'aria-label': `${item.name} ${isMidi ? 'üben' : 'anhören'}`, 'aria-expanded': isMidi ? null : 'false',
       onclick: () => isMidi ? practice(item, node.parentElement) : toggleAudio() },
       el('span', { class: 'tile-top' },
@@ -2491,7 +2533,7 @@ globalThis.ReferenceAudio = (() => {
       else {
         const { pieceId: id, title: name, state } = latest;
         const passage = state.loop && state.loop[0] !== state.loop[1] ? `Takte ${state.loop.join('–')}` : `Takt ${state.loop?.[0] ?? state.bar}`;
-        const action = el('button', { class: 'primary tile-action', type: 'button',
+        const action = el('button', { class: 'primary resume-action', type: 'button', 'data-piece-action': '',
           text: `Weiterüben · ${name} · ${passage}`, onclick: () => practice({ id, name }, resumeGrid, state) });
         resumeGrid.replaceChildren(el('div', { 'data-id': id }, action));
         if (focused && !catalogScreen.hidden) action.focus();

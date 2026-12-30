@@ -104,9 +104,13 @@
     <section class="pane pane-score" id="pane-score" aria-label="Notenblatt">
       <div id="score" class="score" aria-label="Klaviernoten"></div>
     </section>
-    <div class="pane-divider" id="pane-divider" role="separator" aria-orientation="horizontal" aria-label="Aufteilung zwischen Notenblatt und Klaviatur" tabindex="0" title="Ziehen, um Notenblatt und Klaviatur zu teilen. Pfeiltasten für kleine Schritte, Doppeltipp stellt die Mitte wieder her.">
-      <span class="grip" aria-hidden="true"></span>
-      <button id="swap" class="icon" type="button" aria-label="Notenblatt und Klaviatur tauschen" title="Notenblatt und Klaviatur tauschen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M6.5 6.5 10 3l3.5 3.5M6.5 13.5 10 17l3.5-3.5"/></svg></button>
+    <div class="pane-divider" id="pane-divider">
+      <div class="grip" id="pane-grip" role="separator" aria-orientation="horizontal" aria-label="Aufteilung zwischen Notenblatt und Klaviatur" aria-valuemin="15" aria-valuemax="85" aria-valuenow="50" tabindex="0" title="Ziehen oder Pfeiltasten zum Teilen. Doppeltipp stellt die Mitte wieder her."></div>
+      <div class="pane-actions" role="group" aria-label="Sichtbare Übebereiche">
+        <button id="swap" class="icon" type="button" aria-label="Notenblatt und Klaviatur tauschen" title="Notenblatt und Klaviatur tauschen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M6.5 6.5 10 3l3.5 3.5M6.5 13.5 10 17l3.5-3.5"/></svg></button>
+        <button id="toggle-score" class="icon pane-toggle" type="button" aria-pressed="true" aria-controls="pane-score" aria-label="Notenblatt" title="Notenblatt ausblenden"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11 13V4l5-1v6l-5 1"/><ellipse cx="8.5" cy="13.5" rx="2.5" ry="2"/><path class="pane-off" d="M3 3l14 14"/></svg></button>
+        <button id="toggle-keys" class="icon pane-toggle" type="button" aria-pressed="true" aria-controls="pane-keys" aria-label="Klaviatur" title="Klaviatur ausblenden"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><path d="M7.5 4.5v11m5-11v11M6 4.5v5h3v-5m2 0v5h3v-5"/><path class="pane-off" d="M3 3l14 14"/></svg></button>
+      </div>
     </div>
     <section class="pane pane-keys" id="pane-keys" aria-label="Klaviatur">
       <span id="key-names" class="key-chip" aria-live="polite"></span>

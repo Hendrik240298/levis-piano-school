@@ -479,6 +479,28 @@ test('hosted takes capture real MIDI once and resume the chosen passage and sett
   assert.equal(await page.getByRole('button', { name: 'Rechts', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.getByRole('button', { name: '50 %', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isVisible(), true);
+  await back(page).click();
+  await focused(page, '.practice-resume button');
+});
+
+test('Weiterüben uses the readable primary button colors and wraps on a phone', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
+  await catalogue(page, []);
+  await page.route('**/api/practice/resume', route => json(route, { items: [{ pieceId: 'fixture',
+    title: 'Eine lange MIDI-Aufnahme mit einem ausführlichen Namen für die schmale Katalogansicht', state: { loop: [2, 5], bar: 2 } }] }));
+  await page.goto(origin);
+  const resume = page.getByRole('button', { name: /^Weiterüben ·/ });
+  const upload = page.getByRole('button', { name: 'Hochladen', exact: true });
+  const colors = button => button.evaluate(node => {
+    const { color, backgroundColor } = getComputedStyle(node);
+    return { color, backgroundColor };
+  });
+  assert.deepEqual(await colors(resume), await colors(upload), 'resume text needs the same dark fill as upload');
+  await upload.hover();
+  const hoverColors = await colors(upload);
+  await resume.hover();
+  assert.deepEqual(await colors(resume), hoverColors);
+  assert.equal(await resume.evaluate(button => button.scrollWidth <= button.clientWidth), true, 'long title must wrap inside the button');
 });
 
 test('practice journal presents days and pieces, not sessions, with an explicit export', async t => {

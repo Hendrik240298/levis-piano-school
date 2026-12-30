@@ -129,8 +129,11 @@
 
   function layout(bar) {
     const css = getComputedStyle(elScore);
-    viewWidth = elScore.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-    paneContent = elScore.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+    // Keep measure navigation usable while the staff is hidden from view.
+    const w = paneScore.hidden ? panes.clientWidth : elScore.clientWidth;
+    const h = paneScore.hidden ? Math.max(118, (panes.clientHeight - divider.offsetHeight) * split) : elScore.clientHeight;
+    viewWidth = w - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    paneContent = h - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
     baseCur = baseZoom(paneContent);
     zoom = Math.max(0.3, Math.min(2.6, Math.min(baseCur * userZoom, paneHeightFit(paneContent))));
     effWidth = Math.max(180, Math.floor(viewWidth / zoom));
@@ -229,7 +232,7 @@
   }
 
   function readPan(e) {
-    if (!practiceActive() || e.currentTarget !== drawn.scroller) return;
+    if (!practiceActive() || paneScore.hidden || e.currentTarget !== drawn.scroller) return;
     const left = drawn.scroller.scrollLeft;
     if (!panning && Math.abs(left - drawn.programLeft) < 0.5) return;
     if (!panning) {
@@ -1053,26 +1056,59 @@
 
   // ---- practice screen layout: collapsible chrome, resizable panes --------
   const panes = $('panes'), paneScore = $('pane-score'), paneKeys = $('pane-keys'), divider = $('pane-divider');
+  const grip = $('pane-grip'), scoreToggle = $('toggle-score'), keysToggle = $('toggle-keys');
+  let visiblePanes = 'both';
   const clampSplit = value => Math.min(0.85, Math.max(0.15, value));
   function applyPanes() {
     panes.classList.toggle('keys-top', keysTop);
-    paneScore.style.flex = `${split} 1 0`;
-    paneKeys.style.flex = `${1 - split} 1 0`;
+    paneScore.style.flex = `${paneKeys.hidden ? 1 : split} 1 0`;
+    paneKeys.style.flex = `${paneScore.hidden ? 1 : 1 - split} 1 0`;
+    grip.setAttribute('aria-valuenow', String(Math.round(split * 100)));
+  }
+  function applyPaneVisibility() {
+    const solo = visiblePanes !== 'both';
+    paneScore.hidden = visiblePanes === 'keys';
+    paneKeys.hidden = visiblePanes === 'score';
+    panes.classList.toggle('solo', solo);
+    grip.hidden = $('swap').hidden = solo;
+    for (const [pane, button] of [[paneScore, scoreToggle], [paneKeys, keysToggle]]) {
+      button.setAttribute('aria-pressed', String(!pane.hidden));
+      button.disabled = solo && !pane.hidden;
+      const name = button.getAttribute('aria-label');
+      button.title = button.disabled ? `${name} sichtbar – mindestens ein Bereich bleibt offen` : `${name} ${pane.hidden ? 'einblenden' : 'ausblenden'}`;
+    }
+    $('loop-pick').disabled = paneScore.hidden;
+    applyPanes();
+  }
+  function togglePane(other) {
+    const next = visiblePanes === 'both' ? other : 'both';
+    if (next === 'keys') {
+      if (picking) togglePick();
+      else if (panning) settlePan();
+    }
+    visiblePanes = next;
+    applyPaneVisibility();
+    savePanes();
+    fitKeyboard();
+    resize(true);
   }
   function savePanes() {
-    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop, zoom: userZoom })); } catch { /* private mode */ }
+    try { localStorage.setItem('lps:panes', JSON.stringify({ split, keysTop, zoom: userZoom, visiblePanes })); } catch { /* private mode */ }
   }
   try {
     const saved = JSON.parse(localStorage.getItem('lps:panes') || 'null');
     if (saved && typeof saved.split === 'number') split = clampSplit(saved.split);
     if (saved) keysTop = !!saved.keysTop;
     if (saved && typeof saved.zoom === 'number') userZoom = Math.min(2.5, Math.max(0.4, saved.zoom));
+    if (saved && ['score', 'keys'].includes(saved.visiblePanes)) visiblePanes = saved.visiblePanes;
   } catch { /* fall back to defaults */ }
-  applyPanes();
+  applyPaneVisibility();
+  scoreToggle.addEventListener('click', () => togglePane('keys'));
+  keysToggle.addEventListener('click', () => togglePane('score'));
   if (typeof ResizeObserver === 'function') new ResizeObserver(fitKeyboard).observe($('pane-keys'));
 
   divider.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || e.target.closest('#swap')) return;
+    if (visiblePanes !== 'both' || e.button !== 0 || e.target.closest('button')) return;
     divider.setPointerCapture(e.pointerId);
     draggingPanes = true;
   });
@@ -1093,7 +1129,7 @@
   }
   divider.addEventListener('pointerup', endPaneDrag);
   divider.addEventListener('pointercancel', endPaneDrag);
-  divider.addEventListener('keydown', e => {
+  grip.addEventListener('keydown', e => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
     const step = e.key === 'ArrowUp' ? -0.05 : 0.05; // visual divider movement
@@ -1102,7 +1138,8 @@
     savePanes();
     resize();
   });
-  divider.addEventListener('dblclick', () => {
+  divider.addEventListener('dblclick', e => {
+    if (visiblePanes !== 'both' || e.target.closest('button')) return;
     split = 0.5;
     applyPanes();
     savePanes();
@@ -1126,9 +1163,9 @@
 
   let width = elScore.clientWidth, height = elScore.clientHeight;
   if (!hosted) openScore('', demo);
-  function resize() {
-    if (!practiceActive() || draggingPanes) return;
-    if (width === elScore.clientWidth && height === elScore.clientHeight) return;
+  function resize(force = false) {
+    if (!practiceActive() || draggingPanes || paneScore.hidden) return;
+    if (!force && width === elScore.clientWidth && height === elScore.clientHeight) return;
     width = elScore.clientWidth;
     height = elScore.clientHeight;
     const browsing = picking || (view === 'page' && mode === 'wait' && !travel);
@@ -1142,5 +1179,5 @@
       // Rebuild outside observer delivery; the new score may resize its own container.
       queued = requestAnimationFrame(() => { queued = 0; resize(); });
     }).observe(elScore);
-  } else window.addEventListener('resize', resize);
+  } else window.addEventListener('resize', () => resize());
 })();

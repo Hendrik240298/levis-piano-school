@@ -200,6 +200,67 @@ test('swap puts the keyboard above the score and is remembered', async t => {
   assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('panes')).flexDirection), 'column');
 });
 
+for (const viewport of [{ width: 1180, height: 820 }, { width: 390, height: 844 }]) {
+  test(`compact pane toggles persist both solo views and restore the split (${viewport.width}px)`, async t => {
+    const page = await open(t, viewport);
+    const score = page.locator('#pane-score'), keys = page.locator('#pane-keys'), rail = page.locator('#pane-divider');
+    const scoreToggle = page.getByRole('button', { name: 'Notenblatt', exact: true });
+    const keysToggle = page.getByRole('button', { name: 'Klaviatur', exact: true });
+    const position = page.locator('#bar-number');
+    const height = async pane => (await pane.boundingBox()).height;
+    const fills = async pane => {
+      const area = await pane.boundingBox(), controls = await rail.boundingBox();
+      assert.ok(Math.abs(area.height + controls.height - await height(page.locator('#panes'))) < 2);
+      assert.ok(controls.y >= area.y + area.height - 1, 'solo controls stay below the pane, away from the expand button');
+    };
+    await page.locator('#collapse').click();
+    const bar = '3';
+    await position.fill(bar);
+    await position.press('Enter');
+    const splitScoreHeight = await height(score);
+
+    await keysToggle.click({ timeout: 2000 });
+    assert.equal(await keys.isVisible(), false);
+    assert.equal(await keysToggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await scoreToggle.isDisabled(), true, 'the last visible pane cannot be hidden');
+    assert.equal(await page.locator('#swap').isVisible(), false);
+    await fills(score);
+    await page.reload();
+    await keysToggle.waitFor();
+    assert.equal(await keys.isVisible(), false);
+    await fills(score);
+    await keysToggle.press('Space');
+    await keys.waitFor();
+    assert.ok(Math.abs(await height(score) - splitScoreHeight) < 2, 'restoring both restores the split');
+
+    await position.fill(bar);
+    await position.press('Enter');
+    await scoreToggle.click();
+    assert.equal(await score.isVisible(), false);
+    assert.equal(await scoreToggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await keysToggle.isDisabled(), true);
+    await fills(keys);
+    assert.equal(await position.inputValue(), bar, 'hiding the score does not jump');
+    await position.fill('4');
+    await position.press('Enter');
+    await scoreToggle.click();
+    await score.waitFor();
+    assert.equal(await position.inputValue(), '4', 'restoring the score keeps the current bar');
+    const restored = await metrics(page);
+    assert.ok(restored.streamHeight <= restored.scoreContent + 2, 'restored notation still fits');
+    assert.ok(restored.scrollWidth <= restored.innerWidth, 'the toggles do not force horizontal scrolling');
+
+    await scoreToggle.click();
+    await page.reload();
+    await scoreToggle.waitFor();
+    assert.equal(await score.isVisible(), false);
+    await fills(keys);
+    await scoreToggle.click();
+    await score.waitFor();
+    assert.ok(Math.abs(await height(score) - splitScoreHeight) < 2);
+  });
+}
+
 test('pinch zoom enlarges the notation within the pane and double-tap resets', async t => {
   const page = await open(t);
   const before = await metrics(page);

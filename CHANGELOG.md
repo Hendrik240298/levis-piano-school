@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 – 2026-12-30
+
+- In der Übeansicht lassen sich Notenblatt und Klaviatur über zwei kleine Symbole in der Trennleiste einzeln ausblenden. Die Auswahl bleibt im Browser gespeichert; beim Einblenden kehrt die bisherige Aufteilung zurück.
+- **Weiterüben** im Katalog verwendet wieder den dunkelgrünen Button-Hintergrund. Lange Stücktitel brechen auf kleinen Bildschirmen um.
+
 ## 1.4.0 – 2026-12-30
 
 - **Anhören** erzeugt synchronen Klavierklang aus dem MIDI, auch bei Tempoänderungen, für einzelne Hände und im Loop. Stummes Mitspielen bleibt möglich.

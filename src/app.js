@@ -190,7 +190,7 @@
   }
 
   function findTileAction(grid, id) {
-    return [...grid.children].find(node => node.dataset.id === id)?.querySelector('.tile-action');
+    return [...grid.children].find(node => node.dataset.id === id)?.querySelector('[data-piece-action]');
   }
 
   function replaceTiles(grid, items, recent = false) {
@@ -236,7 +236,7 @@
       ? `${item.uploadedBy} · zuletzt gespielt ${timeLabel(at)} · ${formats(item.bytes)}`
       : `${item.uploadedBy} · ${dateLabel(item.uploadedAt)} · ${formats(item.bytes)}`;
     const isMidi = item.kind === 'midi';
-    const action = el('button', { class: 'tile-action', type: 'button',
+    const action = el('button', { class: 'tile-action', type: 'button', 'data-piece-action': '',
       'aria-label': `${item.name} ${isMidi ? 'üben' : 'anhören'}`, 'aria-expanded': isMidi ? null : 'false',
       onclick: () => isMidi ? practice(item, node.parentElement) : toggleAudio() },
       el('span', { class: 'tile-top' },
@@ -321,7 +321,7 @@
       else {
         const { pieceId: id, title: name, state } = latest;
         const passage = state.loop && state.loop[0] !== state.loop[1] ? `Takte ${state.loop.join('–')}` : `Takt ${state.loop?.[0] ?? state.bar}`;
-        const action = el('button', { class: 'primary tile-action', type: 'button',
+        const action = el('button', { class: 'primary resume-action', type: 'button', 'data-piece-action': '',
           text: `Weiterüben · ${name} · ${passage}`, onclick: () => practice({ id, name }, resumeGrid, state) });
         resumeGrid.replaceChildren(el('div', { 'data-id': id }, action));
         if (focused && !catalogScreen.hidden) action.focus();
