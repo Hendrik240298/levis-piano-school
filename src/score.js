@@ -156,7 +156,7 @@ const Engraver = (() => {
     return graphic;
   }
 
-  function stream(score, digits = null) {
+  function stream(score, digits = null, custom = null) {
     let offset = 0;
     const states = score.bars.map((bar, i) => {
       const state = plan(bar, score.bars[i - 1]);
@@ -175,7 +175,7 @@ const Engraver = (() => {
       }
       return a;
     }
-    return { states, d: withFingering(dimensions(score.bars), digits), start, end: offset, barAtPosition, digits };
+    return { states, d: withFingering(dimensions(score.bars), digits), start, end: offset, barAtPosition, digits, custom };
   }
 
   function backdrop(scroll, width, hand) {
@@ -193,7 +193,7 @@ const Engraver = (() => {
     return `<path class="note-tie" d="M${from} ${start} Q${(from + to) / 2} ${y + 13} ${to} ${end}" fill="none" stroke="currentColor" stroke-width="1.25"/>`;
   }
 
-  function row(states, score, width, hand, scroll = null, digits = scroll?.digits) {
+  function row(states, score, width, hand, scroll = null, digits = scroll?.digits, custom = scroll?.custom) {
     const d = scroll?.d ?? withFingering(dimensions(states.map(s => s.bar)), digits), staffTop = d.right - 40;
     const minimum = scroll ? states.reduce((sum, s) => sum + s.extent, 0) : MUSIC_START + PAD + states.reduce((sum, s) => sum + s.minimum, 0);
     const svgWidth = Math.max(Math.floor(width), minimum);
@@ -246,10 +246,11 @@ const Engraver = (() => {
           }
           if (digits && (hand === 'both' || hand === h)) {
             const attacks = notes.filter(n => n.hand === h && n.attack);
-            const digit = attacks.length === 1 ? digits[attacks[0].fingerIndex] : null;
+            const noteIndex = attacks.length === 1 ? attacks[0].fingerIndex : null;
+            const digit = noteIndex == null ? null : digits[noteIndex];
             if (digit && /^[1-5]$/.test(digit)) {
               const y = h === 'right' ? 14 : d.height - 6;
-              graphic += `<text class="fingering-number" x="${at}" y="${y}" text-anchor="middle">${digit}</text>`;
+              graphic += `<text class="fingering-number${custom?.has(noteIndex) ? ' is-custom' : ''}" data-note="${noteIndex}" x="${at}" y="${y}" text-anchor="middle">${digit}</text>`;
             }
           }
         }

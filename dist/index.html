@@ -59,8 +59,10 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
 .hosted-version{color:var(--muted);font:.72rem/1.3 var(--mono);white-space:nowrap}.gate-card .hosted-version{align-self:flex-end;margin-top:3px}
 .practice-resume{margin:6px 0}.resume-action{width:fit-content;max-width:100%;padding:8px 12px;text-align:left;overflow-wrap:anywhere;white-space:normal}
 .journal-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}.journal-stats>p{grid-column:1/-1}.journal-stats h3{margin:0 0 7px;font:650 .76rem var(--mono);color:var(--green)}.journal-stats li{overflow-wrap:anywhere}.journal-total{display:block;color:var(--muted);font-size:.84rem}
-.fingering-toggle{font:650 .72rem var(--mono);letter-spacing:.015em}.fingering-number{fill:var(--green);font:700 15px var(--mono);pointer-events:none}
+.fingering-toggle{font:650 .72rem var(--mono);letter-spacing:.015em}.fingering-number{fill:var(--green);font:700 15px var(--mono)}
 .piano-finger{font:700 11px var(--mono);fill:#2c6340;pointer-events:none}.piano-finger.is-black{fill:#f2f4ea}
+.fingering-number{cursor:pointer}.fingering-number.is-custom{fill:#252c23;text-decoration:underline}
+.finger-picker{position:fixed;z-index:60;display:flex;gap:4px;padding:6px;background:var(--paper);border:1px solid var(--line);border-radius:9px;box-shadow:0 10px 30px rgba(20 30 15/.28)}.finger-picker button{width:36px;height:36px;border:1px solid var(--line);border-radius:7px;background:var(--tint);color:var(--ink);font:650 .95rem var(--mono);padding:0}.finger-picker button[aria-pressed="true"]{background:#284735;color:#fffdf7;border-color:#284735}.finger-picker .subtle{width:auto;padding:0 10px;background:transparent}
 </style>
 </head>
 <body>
@@ -68,7 +70,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.5.1</small>
+    <small class="hosted-version" id="hosted-version">v1.6.0</small>
   </div>
 </section>
 <main class="app">
@@ -146,7 +148,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
           <select id="midi-picker"></select>
         </details>
       </div>
-      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.5.1</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
+      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.6.0</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
@@ -784,7 +786,7 @@ const Engraver = (() => {
     return graphic;
   }
 
-  function stream(score, digits = null) {
+  function stream(score, digits = null, custom = null) {
     let offset = 0;
     const states = score.bars.map((bar, i) => {
       const state = plan(bar, score.bars[i - 1]);
@@ -803,7 +805,7 @@ const Engraver = (() => {
       }
       return a;
     }
-    return { states, d: withFingering(dimensions(score.bars), digits), start, end: offset, barAtPosition, digits };
+    return { states, d: withFingering(dimensions(score.bars), digits), start, end: offset, barAtPosition, digits, custom };
   }
 
   function backdrop(scroll, width, hand) {
@@ -821,7 +823,7 @@ const Engraver = (() => {
     return `<path class="note-tie" d="M${from} ${start} Q${(from + to) / 2} ${y + 13} ${to} ${end}" fill="none" stroke="currentColor" stroke-width="1.25"/>`;
   }
 
-  function row(states, score, width, hand, scroll = null, digits = scroll?.digits) {
+  function row(states, score, width, hand, scroll = null, digits = scroll?.digits, custom = scroll?.custom) {
     const d = scroll?.d ?? withFingering(dimensions(states.map(s => s.bar)), digits), staffTop = d.right - 40;
     const minimum = scroll ? states.reduce((sum, s) => sum + s.extent, 0) : MUSIC_START + PAD + states.reduce((sum, s) => sum + s.minimum, 0);
     const svgWidth = Math.max(Math.floor(width), minimum);
@@ -874,10 +876,11 @@ const Engraver = (() => {
           }
           if (digits && (hand === 'both' || hand === h)) {
             const attacks = notes.filter(n => n.hand === h && n.attack);
-            const digit = attacks.length === 1 ? digits[attacks[0].fingerIndex] : null;
+            const noteIndex = attacks.length === 1 ? attacks[0].fingerIndex : null;
+            const digit = noteIndex == null ? null : digits[noteIndex];
             if (digit && /^[1-5]$/.test(digit)) {
               const y = h === 'right' ? 14 : d.height - 6;
-              graphic += `<text class="fingering-number" x="${at}" y="${y}" text-anchor="middle">${digit}</text>`;
+              graphic += `<text class="fingering-number${custom?.has(noteIndex) ? ' is-custom' : ''}" data-note="${noteIndex}" x="${at}" y="${y}" text-anchor="middle">${digit}</text>`;
             }
           }
         }
@@ -1080,7 +1083,7 @@ globalThis.ReferenceAudio = (() => {
   const practiceActive = () => !hosted || main.classList.contains('hosted-practice');
   let score, practice, timeline, fileName, importing = 0;
   const pieceCache = new Map();
-  let record, fingeringDigits = null, fingeringRequest = 0;
+  let record, fingeringDigits = null, fingeringCustom = null, fingeringRequest = 0;
   let hand = 'both', mode = 'wait', page = 0, finished = false, feedback = 'waiting', last = '';
   let rows = [], rowByBar = [], viewWidth = 0, effWidth = 0, zoom = 1, drawn;
   let view = 'scroll', pace = 'free', viewBar = 0, stream;
@@ -1216,7 +1219,7 @@ globalThis.ReferenceAudio = (() => {
     if (view === 'scroll') {
       const { d } = stream;
       elScore.innerHTML = `<div class="stream-score" style="height:${Math.round(d.height * zoom)}px"><div class="zoomer zoom-stream" style="width:${effWidth}px;height:${d.height}px;transform:scale(${zoom})">${Engraver.backdrop(stream, effWidth, hand)}<div class="stream-pan" tabindex="0" aria-label="Notenzeile horizontal verschieben"><div class="stream-track" style="width:${effWidth + stream.end - stream.start}px;height:${d.height}px"><div class="stream-strip"></div></div></div><div class="stream-guide" style="top:${d.right - 48}px;height:${d.left - d.right + 56}px" aria-hidden="true"></div></div></div>`;
-    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand, null, fingeringDigits)}</div>`;
+    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand, null, fingeringDigits, fingeringCustom)}</div>`;
     drawn = {
       cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.firstElementChild,
       strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'), programLeft: 0,
@@ -1619,6 +1622,7 @@ globalThis.ReferenceAudio = (() => {
     score = next;
     record = fromCatalogue;
     fingeringDigits = null;
+    fingeringCustom = null;
     fingeringRequest++;
     $('fingering').setAttribute('aria-pressed', 'false');
     $('fingering').disabled = false;
@@ -1808,6 +1812,8 @@ globalThis.ReferenceAudio = (() => {
   });
   $('reset').addEventListener('click', () => { picking = null; syncRange(); seek(loop?.first ?? 0, true); });
   function pickMeasure(e) {
+    // A tapped finger digit edits the suggestion; it must not seek or pick loops.
+    if (e.target.closest('.fingering-number')) return;
     const node = e.target.closest('[data-bar].measure-hit');
     if (!node) return;
     const bar = Number(node.dataset.bar);
@@ -1949,12 +1955,26 @@ globalThis.ReferenceAudio = (() => {
   $('choose').addEventListener('click', () => $('file').click());
   if (hosted) {
     const button = $('fingering'), status = $('fingering-status');
-    const show = digits => {
+    const resolveFingering = value => {
+      const chars = value.digits ? [...value.digits] : null;
+      const custom = new Set();
+      if (chars) for (const [key, finger] of Object.entries(value.overrides ?? {})) {
+        const index = Number(key);
+        if (Number.isInteger(index) && index >= 0 && index < chars.length
+          && Number.isInteger(finger) && finger >= 1 && finger <= 5) {
+          chars[index] = String(finger);
+          custom.add(index);
+        }
+      }
+      return { digits: chars ? chars.join('') : null, custom };
+    };
+    const show = (digits, custom = null) => {
       const bar = view === 'page' ? rowFirst() : viewBar;
       fingeringDigits = digits;
+      fingeringCustom = digits ? custom : null;
       button.setAttribute('aria-pressed', String(!!digits));
       button.title = `Fingersatz-Vorschläge ${digits ? 'ausblenden' : 'einblenden'}`;
-      stream = Engraver.stream(score, digits);
+      stream = Engraver.stream(score, digits, fingeringCustom);
       layout(bar);
       paint();
     };
@@ -1971,11 +1991,12 @@ globalThis.ReferenceAudio = (() => {
           const value = await response.json();
           if (value?.digits !== null && (typeof value?.digits !== 'string'
             || value.digits.length !== opened.score.timed.length || !/^[0-5]+$/.test(value.digits))) throw new Error('Ungültiger Fingersatz.');
+          if (value?.overrides != null && (typeof value.overrides !== 'object' || Array.isArray(value.overrides))) throw new Error('Ungültiger Fingersatz.');
           opened.fingering = value;
         }
         if (request !== fingeringRequest) return;
         const { digits, reason } = opened.fingering;
-        if (digits) show(digits);
+        if (digits) { const resolved = resolveFingering(opened.fingering); show(resolved.digits, resolved.custom); }
         else {
           text(status, reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
             : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
@@ -1987,6 +2008,74 @@ globalThis.ReferenceAudio = (() => {
         status.hidden = false;
       } finally { if (request === fingeringRequest) button.disabled = false; }
     });
+
+    // ---- personal finger overrides --------------------------------------
+    let fingerPicker = null;
+    function closeFingerPicker() {
+      fingerPicker?.remove();
+      fingerPicker = null;
+    }
+    async function saveFinger(index, finger) {
+      const opened = record;
+      if (!opened?.fingering) return;
+      status.hidden = true;
+      try {
+        const response = await fetch(`api/music/${encodeURIComponent(opened.id)}/fingering`, {
+          method: 'POST', signal: AbortSignal.timeout(8000), headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ index, finger }),
+        });
+        if (!response.ok) throw new Error('nicht gespeichert');
+        opened.fingering.overrides ??= {};
+        if (finger === null) delete opened.fingering.overrides[index];
+        else opened.fingering.overrides[index] = finger;
+        const resolved = resolveFingering(opened.fingering);
+        show(resolved.digits, resolved.custom);
+      } catch {
+        text(status, 'Fingersatz konnte nicht gespeichert werden. Bitte erneut versuchen.');
+        status.hidden = false;
+      }
+    }
+    function openFingerPicker(box, index) {
+      closeFingerPicker();
+      const base = record?.fingering?.digits ?? '';
+      const picker = document.createElement('div');
+      picker.className = 'finger-picker';
+      picker.setAttribute('role', 'dialog');
+      picker.setAttribute('aria-label', 'Fingersatz für diese Note');
+      const choose = finger => { closeFingerPicker(); saveFinger(index, finger); };
+      for (const finger of [1, 2, 3, 4, 5]) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.textContent = String(finger);
+        option.setAttribute('aria-pressed', String(fingeringDigits[index] === String(finger)));
+        option.onclick = () => choose(finger);
+        picker.append(option);
+      }
+      const revert = document.createElement('button');
+      revert.type = 'button';
+      revert.className = 'subtle';
+      revert.textContent = `Vorschlag${base[index] && base[index] !== '0' ? ` (${base[index]})` : ''}`;
+      revert.title = 'Automatische Ziffer wiederherstellen';
+      revert.disabled = !fingeringCustom?.has(index);
+      revert.onclick = () => choose(null);
+      picker.append(revert);
+      document.body.append(picker);
+      const fit = picker.getBoundingClientRect();
+      picker.style.left = `${Math.max(8, Math.min(innerWidth - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
+      picker.style.top = `${Math.max(8, Math.min(innerHeight - fit.height - 8, box.bottom + 6))}px`;
+      fingerPicker = picker;
+      picker.querySelector('button:not([disabled])')?.focus();
+    }
+    elScore.addEventListener('click', e => {
+      if (!record?.fingering || !fingeringDigits) return;
+      const digit = e.target.closest('.fingering-number');
+      if (!digit || digit.dataset.note === undefined) return;
+      openFingerPicker(digit.getBoundingClientRect(), Number(digit.dataset.note));
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFingerPicker(); });
+    window.addEventListener('pointerdown', e => {
+      if (fingerPicker && !fingerPicker.contains(e.target)) closeFingerPicker();
+    }, true);
     document.addEventListener('piano:open-score', ({ detail }) => {
       try {
         if (detail.bytes.length > 2 * 1024 * 1024) throw new Error('Die Datei ist größer als 2 MB.');
@@ -2001,6 +2090,7 @@ globalThis.ReferenceAudio = (() => {
     });
     document.addEventListener('piano:close-score', () => {
       fingeringRequest++;
+      closeFingerPicker();
       record = null;
       stop();
       cancelPan();

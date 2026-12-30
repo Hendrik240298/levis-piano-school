@@ -509,7 +509,17 @@ test('hosted fingering is opt-in, follows both score views and reuses the piece 
   await catalogue(page, [piece('labelled', 'Eigenes Stück'), piece('unknown', 'Andere Datei')]);
   await page.route('**/api/music/labelled/file', route => midiFile(route, midi(65)));
   await page.route('**/api/music/unknown/file', route => midiFile(route, midi(65)));
-  await page.route('**/api/music/labelled/fingering', route => { requests++; return json(route, { digits: '23', reason: null }); });
+  const overrides = {};
+  await page.route('**/api/music/labelled/fingering', async route => {
+    if (route.request().method() === 'POST') {
+      const { index, finger } = route.request().postDataJSON();
+      if (finger === null) delete overrides[index];
+      else overrides[index] = finger;
+      return json(route, { ok: true });
+    }
+    requests++;
+    return json(route, { digits: '23', reason: null, overrides: { ...overrides } });
+  });
   await page.route('**/api/music/unknown/fingering', route => json(route, { digits: null, reason: 'hands' }));
   await page.goto(origin);
   await tileButton(page, 'Eigenes Stück').click();
@@ -543,6 +553,29 @@ test('hosted fingering is opt-in, follows both score views and reuses the piece 
   await page.getByText(/eindeutig benannte Handspuren/).waitFor();
   assert.equal(await numbers.count(), 0);
   assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await back(page).click();
+  await tileButton(page, 'Eigenes Stück').click();
+  await page.getByRole('button', { name: 'Fingersatz', exact: true }).click();
+  await numbers.first().waitFor();
+  const firstDigit = page.locator('#score .fingering-number[data-note="0"]');
+  await firstDigit.click();
+  const picker = page.locator('.finger-picker');
+  await picker.waitFor();
+  await picker.getByRole('button', { name: '4', exact: true }).click();
+  await firstDigit.filter({ hasText: '4' }).waitFor();
+  assert.equal(await firstDigit.getAttribute('class'), 'fingering-number is-custom');
+  assert.deepEqual(await visibleDigits(), ['4']);
+  await page.reload();
+  await tileButton(page, 'Eigenes Stück').click();
+  await page.getByRole('button', { name: 'Fingersatz', exact: true }).click();
+  await page.locator('#score .fingering-number.is-custom').first().waitFor();
+  assert.deepEqual(await visibleDigits(), ['4']);
+  const restored = page.locator('#score .fingering-number[data-note="0"]');
+  await restored.click();
+  await picker.getByRole('button', { name: /Vorschlag/ }).click();
+  await restored.filter({ hasText: '2' }).waitFor();
+  assert.equal(await restored.getAttribute('class'), 'fingering-number');
+  assert.deepEqual(await visibleDigits(), ['2']);
 });
 
 test('practice journal presents days and pieces, not sessions, with an explicit export', async t => {

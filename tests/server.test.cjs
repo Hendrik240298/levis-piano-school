@@ -363,6 +363,55 @@ test('hosted fingering is private to the catalogue and cached across server rest
   } finally { await server.stop(); }
 });
 
+test('personal finger overrides are validated, merged per account and restart-safe', async () => {
+  const track = (name, pitch) => {
+    const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name), 0, 0x90, pitch, 80,
+      96, 0x80, pitch, 0, 0, 0x90, pitch + 2, 80, 96, 0x80, pitch + 2, 0, 0, 0xff, 0x2f, 0]);
+    return Buffer.concat([Buffer.from([77, 84, 114, 107, 0, 0, 0, body.length]), body]);
+  };
+  const midi = Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96]),
+    track('Right Hand', 60), track('Left Hand', 48)]);
+  let server = await startServer();
+  try {
+    let user = await setup(server.base);
+    const piece = await upload(user, 'Original.mid', midi);
+    const url = `/api/music/${piece.id}/fingering`;
+    const first = await (await user.call('GET', url)).json();
+    assert.match(first.digits, /^[1-5]{4}$/);
+    assert.deepEqual(first.overrides, {});
+    assert.equal((await client(server.base).call('POST', url, { json: { index: 0, finger: 4 } })).status, 401);
+    for (const body of [{ index: -1, finger: 4 }, { index: 0.5, finger: 4 }, { index: 0, finger: 0 },
+      { index: 0, finger: 6 }, { index: 0, finger: '4' }, { index: 99, finger: 4 }, { finger: 4 }, {}]) {
+      assert.equal((await user.call('POST', url, { json: body })).status, 400, JSON.stringify(body));
+    }
+    assert.equal((await user.call('POST', url, { json: { index: 0, finger: 4 } })).status, 200);
+    const merged = await (await user.call('GET', url)).json();
+    assert.equal(merged.overrides['0'], 4);
+    assert.equal(merged.digits, first.digits, 'the algorithm string stays untouched');
+    const { statSync } = require('node:fs');
+    const cache = path.join(server.dataDir, 'fingering', `${piece.id}.json`);
+    const inode = statSync(cache).ino;
+    const other = await register(server.base, 'Zweitkonto', await invite(user));
+    assert.deepEqual((await (await other.call('GET', url)).json()).overrides, {});
+    assert.equal((await other.call('POST', url, { json: { index: 1, finger: 3 } })).status, 200);
+    const cookie = user.cookie;
+    await server.stop({ keep: true });
+    server = await startServer({ dataDir: server.dataDir, allowSetup: false });
+    user = client(server.base);
+    user.cookie = cookie;
+    const restored = await (await user.call('GET', url)).json();
+    assert.equal(restored.overrides['0'], 4);
+    assert.equal(statSync(cache).ino, inode, 'the shared suggestion cache is not rewritten');
+    assert.equal((await user.call('POST', url, { json: { index: 0, finger: null } })).status, 200);
+    assert.deepEqual((await (await user.call('GET', url)).json()).overrides, {});
+    assert.equal((await user.call('POST', url, { json: { index: 1, finger: 2 } })).status, 200);
+    assert.ok(readFileSync(path.join(server.dataDir, 'fingers.json'), 'utf8').includes(piece.id));
+    assert.equal((await user.call('DELETE', `/api/music/${piece.id}`)).status, 200);
+    assert.equal((await user.call('GET', url)).status, 404);
+    assert.equal(readFileSync(path.join(server.dataDir, 'fingers.json'), 'utf8').includes(piece.id), false);
+  } finally { await server.stop(); }
+});
+
 test('alpha files migrate automatically with existing cookies, invites and catalogue intact', async () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'levis-alpha-'));
   const put = (file, value) => writeFileSync(path.join(dataDir, file), JSON.stringify(value));

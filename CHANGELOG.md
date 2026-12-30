@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0 – 2026-12-30
+
+- **Eigene Fingersatzziffern:** Jede Ziffer im Notenbild ist antippbar — wähle 1–5 oder kehre zum automatischen Vorschlag zurück. Eigene Ziffern sind unterstrichen, gelten pro Stück und Konto und überleben Neustart und Neuladen. Der gespeicherte Vorschlag selbst bleibt unverändert; mit dem Löschen des Stücks verschwinden auch seine Korrekturen (`data/fingers.json`).
+- Die eigenen Korrekturen sind zugleich die Grundlage, um die automatischen Regeln später gezielt nachzjustieren, statt blind an den Kosten zu drehen.
+
 ## 1.5.1 – 2026-12-30
 
 - Die Fingersatz-Ziffer steht jetzt auch **auf der jeweils markierten Zieltaste** der Klaviatur — unter demselben „123“-Schalter, im Warte- wie im Tempo-Modus. Sie erscheint nur auf der Taste, die gerade dran ist, und verschwindet mit dem Ausschalten der Vorschläge. Auf schwarzen Tasten in heller Schrift, ohne Überlappung mit Notennamen oder Nachbarflächen.

@@ -29,6 +29,21 @@ const constantTime = (a, b) => {
 };
 const validKey = value => typeof value === 'string' && value.length >= 20 && value.length <= 200 && !/[^\x20-\x7e]/.test(value);
 const cleanText = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, max) : '';
+function validateFingers(store) {
+  if (!isObject(store)) return false;
+  let total = 0;
+  for (const pieces of Object.values(store)) {
+    if (!isObject(pieces)) return false;
+    for (const overrides of Object.values(pieces)) {
+      if (!isObject(overrides)) return false;
+      for (const [index, finger] of Object.entries(overrides)) {
+        if (!/^\d{1,5}$/.test(index) || !Number.isInteger(finger) || finger < 1 || finger > 5) return false;
+        if (++total > 100000) return false;
+      }
+    }
+  }
+  return true;
+}
 const newUser = (keyHash, role, createdBy) => ({
   id: newAccountId(), keyHash, ver: newAccountId(), role, created: new Date().toISOString(), createdBy,
 });
@@ -116,6 +131,7 @@ export function createServer(options = {}) {
     quota(options.maxMediaBytes ?? process.env.MAX_MEDIA_BYTES, 512 * 1024 * 1024),
     quota(options.maxMediaFiles ?? process.env.MAX_MEDIA_FILES, 1000));
   const plays = new JsonStore(path.join(dataDir, 'plays.json'), [], validatePlays);
+  const fingers = new JsonStore(path.join(dataDir, 'fingers.json'), {}, validateFingers);
   const practice = createPractice(dataDir);
   const feedbackFile = path.join(dataDir, 'feedback.md');
   const secretFile = path.join(dataDir, 'session.key');
@@ -133,7 +149,7 @@ export function createServer(options = {}) {
 
   const ready = (async () => {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
-    const [upgrade, catalogue, history] = await Promise.all([inspectAccounts(accounts, dataDir), media.load(), plays.load()]);
+    const [upgrade, catalogue, history] = await Promise.all([inspectAccounts(accounts, dataDir), media.load(), plays.load(), fingers.load()]);
     const initialized = Object.keys(upgrade.data.users).length > 0;
     if (!initialized && (catalogue.length || history.length || await fileInfo(feedbackFile))) {
       throw new Error('Account state is missing for existing site data.');
@@ -175,7 +191,7 @@ export function createServer(options = {}) {
       }
       if (!(await signingKeyAvailable(boot)) || !(await fileInfo(pageFile))) return false;
       await access(pageFile, constants.R_OK);
-      await Promise.all([accounts.assertAvailable(), media.assertAvailable(), plays.assertAvailable(), practice.assertAvailable()]);
+      await Promise.all([accounts.assertAvailable(), media.assertAvailable(), plays.assertAvailable(), practice.assertAvailable(), fingers.assertAvailable()]);
       if (await fileInfo(feedbackFile)) await access(feedbackFile, constants.R_OK | constants.W_OK);
       return true;
     } catch { return false; }
@@ -407,10 +423,35 @@ export function createServer(options = {}) {
       if (route.length === 4 && route[3] === 'fingering' && method === 'GET') {
         const value = await media.fingering(route[2]);
         await authorize();
-        return sendJson(res, 200, value);
+        const overrides = (await fingers.load())[user.id]?.[route[2]] ?? {};
+        return sendJson(res, 200, { ...value, overrides });
+      }
+      if (route.length === 4 && route[3] === 'fingering' && method === 'POST') {
+        const { index, finger } = await readJson(req);
+        if (!Number.isInteger(index) || index < 0
+          || (finger !== null && !(Number.isInteger(finger) && finger >= 1 && finger <= 5))) {
+          throw new RequestError(400, 'Fingersatz-Angaben sind ungültig.');
+        }
+        const value = await media.fingering(route[2]);
+        if (typeof value.digits !== 'string' || index >= value.digits.length) {
+          throw new RequestError(400, 'An dieser Stelle gibt es keinen Fingersatz.');
+        }
+        await authorize();
+        await fingers.update(draft => {
+          const mine = draft[user.id] ??= {};
+          const piece = mine[route[2]] ??= {};
+          if (finger === null) delete piece[index];
+          else piece[index] = finger;
+          if (!Object.keys(piece).length) delete mine[route[2]];
+        });
+        return sendJson(res, 200, {});
       }
       if (route.length === 3 && method === 'DELETE') {
         await media.remove(route[2], user, authorize);
+        // Personal finger overrides die with their piece.
+        if (Object.values(await fingers.load()).some(mine => own(mine, route[2]))) {
+          await fingers.update(draft => { for (const mine of Object.values(draft)) delete mine[route[2]]; });
+        }
         return sendJson(res, 200, {});
       }
     }

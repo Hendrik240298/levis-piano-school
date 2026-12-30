@@ -11,6 +11,7 @@ Das Ziel ist nicht Flowkey-Parität. Levi’s soll für die eigene MIDI-Biblioth
 - [x] **Übestatistik pro Tag und pro Stück**: geschätzte aktive Übezeit und Anschläge. Der Wartemodus kann wiederholt auffällige Takte nennen, aber vergibt keine Note. Einzelne Durchläufe stehen nur im Export, nicht in der Statistikansicht.
 - [x] **JSON-Export** der eigenen Ereignisse für persönliche Auswertung. Kein KI-Login, keine automatische Übertragung, keine Ausgabe aus fremden Konten.
 - [x] **Fingersatz-Vorschläge** aus dem MIDI: einmal pro Stück serverseitig berechnet, über einen kleinen Schalter ein- und ausblendbar — im Notenbild und auf der jeweils markierten Zieltaste. Nur bei eindeutig benannten Handspuren; Akkorde und unklare Stellen bleiben leer. Die Regeln sind bewusst simpel und lassen sich später nachjustieren, ohne das Speicherformat zu ändern.
+- [x] **Eigene Fingersatzziffern:** Vorschläge lassen sich pro Note antippen und ändern; eigene Ziffern sind unterstrichen und pro Konto gespeichert. Die gesammelten Korrekturen sind die Grundlage, um die automatischen Regeln später gezielt zu verbessern.
 - [ ] Am tatsächlich eingesetzten iPad, USB-MIDI-Interface und Klavier prüfen: Vorschau, Loop-Grenze, zwei Aufnahmen desselben Stücks, Wiederaufnahme und Export. Getrennt von automatischen Tests und ohne Änderung der Netzkonfiguration.
 
 ## Als Nächstes, wenn es beim Üben hilft
@@ -18,7 +19,8 @@ Das Ziel ist nicht Flowkey-Parität. Levi’s soll für die eigene MIDI-Biblioth
 - [ ] **Durchspielen ohne Stopp:** Notenbild ohne Tastenhinweise, optionaler Einzähler/Metronom. Rhythmus nur bei bekanntem Bezugstempo und nach Prüfung der MIDI- und Audiolatenz rückmelden. Zuerst eine nachvollziehbare Stelle nennen statt einer Genauigkeitsnote.
 - [ ] **Abschnitte merken:** mehrere benannte Stellen pro Stück, z. B. „Übergang Takt 3 → 4“, unabhängig vom letzten Cursor. Später gezielt eine ältere Stelle ohne Hilfen abrufen.
 - [ ] **Eigene Bibliothek organisieren:** Suche und Stückmetadaten, sobald die Sammlung unübersichtlich wird; verschiedene Fassungen bewusst getrennt halten. Für problematische MIDI-Dateien eine manuelle Handzuordnung statt mehr Heuristiken.
-- [ ] **Auswertung eingrenzen:** Export nach Stück und Zeitraum; optional Referenz-Ereignisse oder ein vom Nutzer bereitgestelltes MIDI beilegen. Ein kurzes Auswertungsschema für Timing, Notentreffer und wiederkehrende Stellen; Hände, Fingersatz, Haltung und musikalischer Ausdruck nicht aus bloßen Tastendaten behaupten.
+- [ ] **Fingersatz-Regeln verbessern:** Anhand der gespeicherten Korrekturen gezielt Kosten und Grenzfälle in `server/fingering.mjs` nachjustieren; anschließend `FINGERING_VERSION` erhöhen, damit die Caches neu berechnet werden.
+- [ ] **Auswertung eingrenzen:** Export nach Stück und Zeitraum; optional Referenz-Ereignisse oder ein vom Nutzer bereitgestelltes MIDI beilegen. Ein kurzes Auswertungsschema für Timing, Notentreffer und wiederkehrende Stellen; Hände, Haltung und musikalischer Ausdruck nicht aus bloßen Tastendaten behaupten.
 - [ ] **Klang bei Bedarf verbessern:** einen optionalen, lokal gespeicherten Klavier-Klangsatz mit klaren Weitergaberechten oder MIDI-Ausgabe ans Digitalpiano prüfen. WAV-Export nur bei konkretem Bedarf; für das Üben reicht synchrones Anhören.
 - [ ] **Datenpflege:** persönlichen Verlauf löschen und Export/Backup wieder einlesen können, sobald echte Übungshistorie gesammelt ist. Aufbewahrung und Speichergrenzen erläutern; keine automatische Weitergabe.
 
