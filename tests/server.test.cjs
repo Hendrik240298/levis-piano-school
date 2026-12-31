@@ -976,6 +976,24 @@ test('diagnostics require the authenticated immutable account ID', async () => {
   } finally { await stop(); }
 });
 
+test('diagnostics accept the practice wait-reset and midi-drop evidence', async () => {
+  const { base, stop } = await startServer();
+  try {
+    const user = await setup(base);
+    const accountId = await sessionAccount(user);
+    const events = [
+      { type: 'wait-reset', detail: '{"from":"scrub","adopted":true,"fresh":1}' },
+      { type: 'midi-drop', detail: '{"reason":"hidden","pitch":60,"port":"Piaggero"}' },
+    ];
+    assert.equal((await postDiagnostics(user, accountId, events)).status, 200);
+    assert.deepEqual((await (await user.call('GET', DIAGNOSTICS)).json()).events
+      .map(event => [event.type, event.message, event.detail]),
+      [['wait-reset', null, events[0].detail], ['midi-drop', null, events[1].detail]]);
+    assert.equal((await postDiagnostics(user, accountId, [{ type: 'wait-resett' }])).status, 400,
+      'unknown practice evidence types still fail closed');
+  } finally { await stop(); }
+});
+
 test('diagnostics are validated, capped, private per account and survive restarts', async () => {
   let server = await startServer({ diagnosticsCapBytes: 2048 });
   try {

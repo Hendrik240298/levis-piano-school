@@ -10,7 +10,7 @@ import { atomicWrite, fileInfo, serialQueue } from './store.mjs';
 export const MAX_DIAGNOSTIC_BYTES = 2 * 1024 * 1024;
 export const DIAGNOSTIC_JSON_LIMIT = 16 * 1024;
 const MAX_BATCH = 32;
-const TYPES = new Set(['error', 'rejection', 'midi-state', 'audio', 'open-error']);
+const TYPES = new Set(['error', 'rejection', 'midi-state', 'audio', 'open-error', 'wait-reset', 'midi-drop']);
 
 export function createDiagnostics(dataDir, capBytes = MAX_DIAGNOSTIC_BYTES) {
   const directory = path.join(dataDir, 'diagnostics');

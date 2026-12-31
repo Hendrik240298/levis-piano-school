@@ -430,6 +430,125 @@ test('manual scrolling pauses matching and resumes timed Wait from the scrubbed 
   assert.equal(await count(page), '2 / 3');
 });
 
+test('a small scroll correction at the same cue does not lose the first chord attack', async t => {
+  const page = await open(t, [[0, 53], [192, 60], [192, 69], [384, 74]], 1024);
+  await page.locator('[data-pace="free"]').click();
+  await down(page, 53);
+  await up(page, 53);
+  await page.clock.runFor(875);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 3');
+  await page.clock.runFor(28);
+
+  const offset = await page.locator('.stream-pan').evaluate(scroller => {
+    const before = scroller.scrollLeft;
+    scroller.scrollLeft -= 7;
+    scroller.dispatchEvent(new Event('scrollend'));
+    return scroller.scrollLeft - before;
+  });
+  assert.ok(offset < 0, 'the scroll offset really changed');
+  assert.equal(await count(page), '1 / 3', 'the same chord is still cued');
+  assert.equal(await held(page, 60), 1, 'the first key has not been released');
+  await down(page, 69);
+  assert.equal(await count(page), '2 / 3', 'the complete held chord advances on the second attack');
+});
+
+test('wait resets while keys are held are diagnosed with their cause', async t => {
+  const page = await open(t, [[0, 53], [192, 60], [192, 69], [384, 74]], 1024);
+  await page.locator('[data-pace="free"]').click();
+  await page.evaluate(() => {
+    window.resets = [];
+    document.addEventListener('piano:diagnostic', event => {
+      if (event.detail.type === 'wait-reset') window.resets.push(event.detail.detail);
+    });
+  });
+  await down(page, 53);
+  await up(page, 53);
+  await page.clock.runFor(875);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 3');
+
+  // A scroll back to the piece start lands on an earlier cue: the held attack is lost.
+  await page.locator('.stream-pan').evaluate(scroller => {
+    scroller.scrollLeft = 0;
+    scroller.dispatchEvent(new Event('scrollend'));
+  });
+  assert.equal(await count(page), '0 / 3', 'the piece-start cue is waited for again');
+  assert.deepEqual(await page.evaluate(() => window.resets.map(reset =>
+    [reset.from, reset.adopted, reset.bar, reset.fresh, reset.holding])), [['scrub', false, 0, 1, 1]],
+    'a reset that loses an uncredited attack is logged');
+
+  // Scrub forward into the chord cue again; nothing uncredited is held, so no new line.
+  await page.locator('.stream-pan').evaluate(scroller => {
+    const hit = document.querySelector('.measure-hit[data-bar="0"]');
+    const px = Number(hit.dataset.xStart) + (Number(hit.dataset.xEnd) - Number(hit.dataset.xStart)) * .4;
+    const guide = document.querySelector('.stream-guide').getBoundingClientRect();
+    const zoom = scroller.getBoundingClientRect().width / scroller.clientWidth;
+    scroller.scrollLeft += (hit.getBoundingClientRect().left - guide.left) / zoom + px - Number(hit.dataset.xStart);
+    scroller.dispatchEvent(new Event('scrollend'));
+  });
+  assert.equal(await count(page), '1 / 3', 'the chord cue is cued again');
+  // A held key cannot be re-attacked; a real player releases and strikes again.
+  // The input layer rightly ignores the duplicate stroke of the still-held key.
+  await up(page, 60);
+  await down(page, 60);
+
+  // The same-cue scroll correction from the incident: held attacks survive.
+  await page.locator('.stream-pan').evaluate(scroller => {
+    scroller.scrollLeft -= 7;
+    scroller.dispatchEvent(new Event('scrollend'));
+  });
+  await down(page, 69);
+  assert.equal(await count(page), '2 / 3');
+
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.deepEqual(await page.evaluate(() => window.resets.map(reset =>
+    [reset.from, reset.adopted, reset.bar, reset.fresh, reset.holding])), [
+    ['scrub', false, 0, 1, 1],
+    ['scrub', true, 0, 1, 1],
+    ['blur', null, 1, 0, 2],
+    ['hidden', null, 1, 0, 0],
+  ], 'scrub, blur and hide each name their cause');
+  assert.ok(await page.evaluate(() => window.resets.every(reset => typeof reset.tick === 'number')),
+    'each reset names the cue it hit');
+});
+
+test('MIDI dropped while hidden or unfocused is diagnosed once per episode', async t => {
+  const page = await open(t, [[0, 53], [192, 60], [192, 69], [384, 74]], 1024);
+  await page.locator('[data-pace="free"]').click();
+  await page.evaluate(() => {
+    window.drops = [];
+    document.addEventListener('piano:diagnostic', event => {
+      if (event.detail.type === 'midi-drop') window.drops.push(event.detail.detail);
+    });
+  });
+  await down(page, 53);
+  await up(page, 53);
+  await page.clock.runFor(875);
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }));
+  await down(page, 60);
+  await up(page, 60);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 3', 'hidden strokes never reach the matcher');
+  assert.deepEqual(await page.evaluate(() => window.drops), [{ reason: 'hidden', status: 144, pitch: 60, port: 'A' }],
+    'one line per episode, not one per stroke');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
+  });
+  await down(page, 60);
+  assert.deepEqual(await page.evaluate(() => window.drops.map(drop => [drop.reason, drop.pitch])),
+    [['hidden', 60], ['focus', 60]], 'a different drop cause is its own episode');
+  await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true }));
+  await down(page, 60);
+  await down(page, 69);
+  assert.equal(await count(page), '2 / 3', 'after recovery the matcher accepts the chord again');
+});
+
 test('a keyboard-pane redraw before the native scroll event preserves the exact Tempo start at 390px', async t => {
   const page = await open(t, [[0, 60], [384, 65], [768, 67], [1152, 69]], 390);
   await page.locator('[data-mode="tempo"]').click();

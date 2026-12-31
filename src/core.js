@@ -283,6 +283,15 @@ const Piano = (() => {
     clearInput() {
       this.holding.clear(); this.fresh.clear(); this.previous.clear(); this.acceptedHeld.clear(); this.queued = null;
     }
+    // A reset that lands on the cue the player is still working on must not
+    // forget attacks already made for it; copy that live input state over.
+    adoptInput(other) {
+      this.holding = new Map(other.holding);
+      this.fresh = new Map(other.fresh);
+      this.previous = new Set(other.previous);
+      this.acceptedHeld = new Set(other.acceptedHeld);
+      this.queued = other.queued;
+    }
     heldAccepted() {
       const held = new Set();
       for (const [key, pitch] of this.holding) {

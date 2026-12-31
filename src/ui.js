@@ -44,6 +44,8 @@
   let tempoRate = defaultProfile.rate;
   let audio, audioSpan, audioPosition, listening = false, audioOffset = 0, listenRequest = 0;
   const EARLY_WINDOW_MS = 70;
+  // One diagnostics line per hidden/focus episode, not one per dropped stroke.
+  let midiDropReason = '';
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
   let waitTime = 0, waitRound = 0;
   let midiAccess = null, connecting = false;
@@ -299,7 +301,7 @@
     samplePan();
     if (!panning) return;
     cancelPan();
-    if (mode === 'wait' && !picking) reseedWait(cursorBar(), true);
+    if (mode === 'wait' && !picking) reseedWait(cursorBar(), true, true, 'scrub');
     if (!picking) checkpoint();
     return true;
   }
@@ -416,7 +418,17 @@
     $('reset').title = resetLabel;
   }
 
-  function reseedWait(bar, exact = false, animate = true) {
+  // Practice input resets are the missing evidence when a held chord stalls:
+  // what triggered the reset, which cue it hit, and whether held attacks survived.
+  function diagnoseReset(from, prior, adopted) {
+    const cue = prior?.steps?.[prior.position];
+    document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'wait-reset', detail: {
+      from, adopted, bar: cue?.bar ?? null, tick: cue?.tick ?? null,
+      fresh: prior?.fresh.size ?? 0, holding: prior?.holding.size ?? 0,
+    } } }));
+  }
+
+  function reseedWait(bar, exact = false, animate = true, origin = 'reseed') {
     cancelTravel();
     waitRound = 0;
     const steps = Piano.stepsFor(score, hand).filter(step => !loop || (step.bar >= loop.first && step.bar <= loop.last));
@@ -427,7 +439,22 @@
       index = 0;
       waitRound = 1;
     }
-    practice = new Piano.Practice(steps, index < 0 ? steps.length : index);
+    const prior = practice, next = index < 0 ? steps.length : index;
+    practice = new Piano.Practice(steps, next);
+    // A scroll correction or redraw can reseed the very cue the player is
+    // still holding keys for. Those attacks already happened at this cue;
+    // forgetting them stalls a complete chord until it is struck again.
+    let adopted = false;
+    if (mode === 'wait' && !picking && prior && next < steps.length && prior.position === next
+      && prior.steps.length === steps.length
+      && prior.steps.every((step, i) => step.bar === steps[i].bar && step.tick === steps[i].tick
+        && step.pitches.join() === steps[i].pitches.join())) {
+      practice.adoptInput(prior);
+      adopted = true;
+    }
+    // Uncredited attacks or a buffered early note are what a reset can lose.
+    if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued))
+      diagnoseReset(origin, prior, adopted);
     if (!exact && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
     waitTime = atMs;
     if (animate && exact && mode === 'wait' && target() && (waitRound || tick + 0.00001 < target().raw)) followTarget(performance.now());
@@ -453,7 +480,7 @@
     cancelPan();
     stop();
     atMs = score.clock.toMs(score.bars[bar].rawStart);
-    reseedWait(bar, exact);
+    reseedWait(bar, exact, true, 'seek');
     finished = false;
     feedback = 'waiting';
     showBar(!exact && (alignWait || view === 'scroll') && mode === 'wait' && target() ? target().bar : bar);
@@ -680,7 +707,7 @@
     text($('bar-total'), `/ ${score.bars.length}`);
     drawKeyboard();
     syncRange();
-    reseedWait(cursorBar(), !!resume);
+    reseedWait(cursorBar(), !!resume, true, 'open');
     // Keep restore idle until the user actually plays. The next attack is the saved position.
     cancelTravel();
     layout(mode === 'wait' && target() ? target().bar : cursorBar());
@@ -753,9 +780,23 @@
   function receive(data, source) {
     if (!practiceActive() || data.length < 3) return;
     const fromMidi = source.startsWith('midi:');
-    // Web MIDI can deliver the same hardware message to several open tabs.
-    if (fromMidi && (document.hidden || !document.hasFocus()
-      || (midiChoice !== 'all' && source !== `midi:${midiChoice}`))) return;
+    if (fromMidi) {
+      // Web MIDI can deliver the same hardware message to several open tabs, and
+      // a hidden or unfocused page must not count it. A silently dropped attack
+      // is invisible in the practice log, so say so once per drop episode.
+      if (document.hidden || !document.hasFocus()) {
+        const reason = document.hidden ? 'hidden' : 'focus';
+        if (reason !== midiDropReason) {
+          midiDropReason = reason;
+          document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'midi-drop', detail: {
+            reason, status: data[0], pitch: data[1], port: source.slice('midi:'.length),
+          } } }));
+        }
+        return;
+      }
+      midiDropReason = '';
+      if (midiChoice !== 'all' && source !== `midi:${midiChoice}`) return;
+    }
     const kind = data[0] & 0xf0, channel = data[0] & 15;
     const attack = kind === 0x90 && data[2] > 0;
     if (fromMidi && attack) {
@@ -959,7 +1000,7 @@
     for (const b of document.querySelectorAll('[data-hand]')) b.setAttribute('aria-pressed', String(b === button));
     timeline = Piano.makeTimeline(score, hand);
     if (listening) restartAudio();
-    reseedWait(bar);
+    reseedWait(bar, false, true, 'hand');
     feedback = 'waiting';
     if (mode === 'wait') {
       finished = false;
@@ -1428,10 +1469,11 @@
     if (pinch) { pinch = null; commitZoom(); } // keep the engraved state consistent with what was shown
     pinchPointers.clear();
     for (const button of keyButtons.values()) button.classList.remove('pressed');
-    if (practiceActive()) { practice.clearInput(); paint(); }
+    if (practiceActive()) { diagnoseReset('blur', practice, null); practice.clearInput(); paint(); }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden || !practiceActive()) return;
+    diagnoseReset('hidden', practice, null);
     midiNotes.clear();
     practice.clearInput();
     if (running || travel) {
@@ -1602,7 +1644,7 @@
     if (modeChanged) {
       finished = false;
       feedback = 'waiting';
-      reseedWait(cursorBar(), true, false);
+      reseedWait(cursorBar(), true, false, 'profile');
     }
     fitKeyboard();
     layout(cursorBar());
