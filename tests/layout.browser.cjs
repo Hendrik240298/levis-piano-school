@@ -12,8 +12,8 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-async function open(t, viewport = { width: 1180, height: 820 }) {
-  const page = await browser.newPage({ viewport });
+async function open(t, viewport = { width: 1180, height: 820 }, options = {}) {
+  const page = await browser.newPage({ viewport, ...options });
   t.after(() => page.close());
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -417,6 +417,161 @@ test('collapsed tempo mode keeps start and pause reachable in the locator', asyn
   assert.equal(await page.locator('#play-mini').isVisible(), false, 'wait mode has no transport, even collapsed');
 });
 
+const settleLayout = page => page.evaluate(() => new Promise(resolve => {
+  requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}));
+
+const practiceGeometry = page => page.evaluate(() => {
+  const { offsetLeft: left, offsetTop: top, width, height, scale } = visualViewport;
+  const viewport = { left, top, right: left + width, bottom: top + height, scale };
+  const boxes = {};
+  for (const selector of ['main.app', '.chrome', '#expand', '#pane-score', '#score', '#pane-divider', '#pane-keys', '#keyboard', '#locator', '#bar-number', '#next', '#reset']) {
+    const el = document.querySelector(selector);
+    if (!el.getClientRects().length) continue;
+    const { left, top, right, bottom } = el.getBoundingClientRect();
+    boxes[selector] = { left, top, right, bottom };
+  }
+  const root = document.scrollingElement, main = document.querySelector('main.app');
+  return { viewport, boxes, layout: [innerWidth, innerHeight],
+    documentScroll: [scrollX, scrollY, root.scrollWidth - root.clientWidth, root.scrollHeight - root.clientHeight],
+    practiceScroll: [main.scrollWidth - main.clientWidth, main.scrollHeight - main.clientHeight] };
+});
+
+function assertPracticeFits(geometry, label) {
+  const { viewport, boxes, documentScroll, practiceScroll } = geometry;
+  const detail = `${label}: ${JSON.stringify(geometry)}`;
+  for (const edge of ['left', 'top', 'right', 'bottom']) {
+    assert.ok(Math.abs(boxes['main.app'][edge] - viewport[edge]) <= 1, `${edge} of practice must match the visible viewport; ${detail}`);
+  }
+  for (const [selector, box] of Object.entries(boxes)) {
+    assert.ok(box.left >= viewport.left - 1 && box.top >= viewport.top - 1
+      && box.right <= viewport.right + 1 && box.bottom <= viewport.bottom + 1
+      && box.right > box.left && box.bottom > box.top, `${selector} must be fully visible; ${detail}`);
+  }
+  assert.ok([...documentScroll, ...practiceScroll].every(n => Math.abs(n) <= 1), `no external scroll range; ${detail}`);
+}
+
+test('mobile practice fits the visible viewport across fullscreen entry and exit without changing practice state', async t => {
+  const normal = { width: 1024, height: 696 }, full = { width: 1024, height: 768 };
+  const page = await open(t, normal, { isMobile: true, hasTouch: true });
+  const cdp = await page.context().newCDPSession(page);
+  const resizeViewport = viewport => cdp.send('Emulation.setDeviceMetricsOverride', {
+    ...viewport, mobile: true, deviceScaleFactor: 1,
+  });
+  await page.locator('[data-hand="left"]').click();
+  await page.locator('#swap').click();
+  await page.locator('#pane-grip').press('ArrowUp');
+  await pinch(page, 0.75);
+  await page.locator('#bar-number').fill('4');
+  await page.locator('#bar-number').press('Enter');
+  await page.locator('#collapse').click();
+  const state = () => page.evaluate(() => ({
+    bar: document.getElementById('bar-number').value,
+    progress: document.getElementById('progress').value,
+    cue: [...document.querySelectorAll('.piano-key.is-target')].map(key => key.dataset.pitch),
+    hand: document.querySelector('[data-hand][aria-pressed=true]').dataset.hand,
+    panes: JSON.parse(localStorage.getItem('lps:panes')),
+    collapsed: document.querySelector('main.app').classList.contains('collapsed'),
+  }));
+  const before = await state();
+  assert.equal(before.bar, '4');
+  assert.ok(before.panes.zoom < 0.95, 'use a non-default score pinch factor');
+  const normalGeometry = await practiceGeometry(page);
+  assertPracticeFits(normalGeometry, 'before fullscreen');
+  await page.evaluate(() => {
+    document.addEventListener('keydown', event => {
+      if (event.key === 'F4') document.documentElement.requestFullscreen();
+    });
+  });
+  const setScale = pageScaleFactor => cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor });
+  const captures = [];
+  const capture = async label => {
+    await settleLayout(page);
+    const geometry = await practiceGeometry(page);
+    captures.push({ label, geometry, state: await state() });
+    return geometry;
+  };
+  await setScale(1.5);
+  await page.waitForFunction(() => visualViewport.width < innerWidth && visualViewport.height < innerHeight, null, { timeout: 2000 });
+  const scaled = await capture('at browser scale 1.5 before fullscreen');
+  assert.deepEqual(scaled.layout, normalGeometry.layout, 'pinch scale changes the visual viewport, not the layout viewport');
+  // Pan the actual browser viewport via touch on the keyboard pane, not the score.
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x == null ? [] : [{ x, y }] });
+  await touch('touchStart', 510, 25);
+  for (let i = 1; i <= 8; i++) await touch('touchMove', 510 - i * 18, 25);
+  await touch('touchEnd');
+  await page.waitForFunction(() => visualViewport.offsetLeft > 10, null, { timeout: 2000 });
+  await capture('after panning the visual viewport');
+
+  // Browser-window fullscreen is separate from the page's Fullscreen API.
+  // Its chrome resize can leave page scale in place without fullscreenchange.
+  const { windowId } = await cdp.send('Browser.getWindowForTarget');
+  const setWindowState = async windowState => {
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState } });
+    const { bounds } = await cdp.send('Browser.getWindowBounds', { windowId });
+    assert.equal(bounds.windowState, windowState);
+  };
+  await setWindowState('fullscreen');
+  await resizeViewport(full);
+  const windowFull = await capture('browser-window fullscreen at the retained scale');
+  assert.deepEqual(windowFull.layout, [full.width, full.height]);
+  assert.equal(windowFull.viewport.scale, 1.5);
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+  await setWindowState('normal');
+  await resizeViewport(normal);
+  assert.equal((await capture('after browser-window fullscreen exit')).viewport.scale, 1.5);
+  assertPracticeFits(windowFull, 'browser-window fullscreen at the retained scale');
+
+  await page.keyboard.press('F4');
+  await page.waitForFunction(() => document.fullscreenElement === document.documentElement, null, { timeout: 2000 });
+  await resizeViewport(full);
+  const fullscreen = await capture('inside DOM fullscreen after device resize');
+  assert.deepEqual(fullscreen.layout, [full.width, full.height]);
+
+  await page.evaluate(() => document.exitFullscreen());
+  await page.waitForFunction(() => !document.fullscreenElement, null, { timeout: 2000 });
+  await resizeViewport(normal);
+  // Chromium DOM fullscreen resets pinch; browser-chrome fullscreen or a
+  // native wrapper need not. Explicitly exercise a shifted size on exit too.
+  await setScale(1.5);
+  await page.waitForFunction(() => visualViewport.width < innerWidth, null, { timeout: 2000 });
+  await capture('outside fullscreen at browser scale 1.5');
+  await setScale(1);
+  await page.waitForFunction(() => visualViewport.scale === 1 && visualViewport.height === innerHeight, null, { timeout: 2000 });
+  const restored = await capture('after normal scale is restored');
+  for (const sample of captures) {
+    assertPracticeFits(sample.geometry, sample.label);
+    assert.deepEqual(sample.state, before, `practice state must be preserved ${sample.label}`);
+  }
+  assert.deepEqual(restored.boxes, normalGeometry.boxes, 'normal pane geometry returns');
+});
+
+test('a short visual viewport keeps practice panes and focused controls usable with the drawer open', async t => {
+  const page = await open(t, { width: 1024, height: 768 }, { isMobile: true, hasTouch: true });
+  const cdp = await page.context().newCDPSession(page);
+  await page.locator('#loop').click();
+  await page.locator('#bar-number').click();
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await page.waitForFunction(() => visualViewport.width === 512 && visualViewport.height === 384, null, { timeout: 2000 });
+  await settleLayout(page);
+  assertPracticeFits(await practiceGeometry(page), 'at scale 2 with open Loop controls');
+  const title = await page.locator('#piece-title').boundingBox();
+  assert.ok(title.width > 100, 'the practice header wraps instead of squeezing the title');
+  const m = await metrics(page);
+  assert.ok(m.streamHeight <= m.scoreContent + 2, 'the resized notation still fits around its padding');
+  assert.ok(m.keysHeight >= 44 && m.keysHeight <= m.keysPane + 2, 'usable keys fit fully inside their pane');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'bar-number', 'focus stays in the locator');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('3');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#bar-slider').inputValue(), '3', 'the numeric locator still seeks');
+  await page.locator('#loop-to').scrollIntoViewIfNeeded();
+  await page.locator('#loop-to').fill('6');
+  await page.locator('#loop-to').press('Enter');
+  assert.equal(await page.locator('#loop-to').inputValue(), '6', 'the scrollable drawer still allows editing');
+  assertPracticeFits(await practiceGeometry(page), 'after using both forms');
+});
+
 test('a narrow phone screen still fits with about two bars', async t => {
   const page = await open(t, { width: 390, height: 844 });
   const m = await metrics(page);
@@ -424,4 +579,47 @@ test('a narrow phone screen still fits with about two bars', async t => {
   assert.ok(m.scorePane > 118 && m.keysPane > 96, 'both panes keep their minimum height');
   assert.ok(m.streamHeight <= m.scoreContent + 2, 'stream fits');
   assert.ok(m.visibleBars >= 1 && m.visibleBars <= 4, `about two bars on a phone, got ${m.visibleBars}`);
+});
+
+test('ordinary browser panning still reaches the page controls at extreme phone zoom', async t => {
+  const page = await open(t, { width: 390, height: 570 }, { isMobile: true, hasTouch: true });
+  const cdp = await page.context().newCDPSession(page);
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  await page.locator('#collapse').click();
+  await page.locator('#next').tap();
+  const bar = () => page.locator('#bar-number').inputValue();
+  assert.notEqual(await bar(), '1');
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await page.waitForFunction(() => visualViewport.width === 195, null, { timeout: 2000 });
+  await settleLayout(page);
+  const rightEdges = await page.evaluate(() => ['main.app', '#locator', '#next', '#reset']
+    .map(selector => document.querySelector(selector).getBoundingClientRect().right));
+  assert.ok(rightEdges.slice(2).every(right => right <= rightEdges[0] && right <= rightEdges[1]),
+    `the zoomed controls must not be clipped inside the workbench: ${rightEdges}`);
+  const pan = async (x, y, dx, dy) => {
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x == null ? [] : [{ x, y }] });
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 12; i++) await touch('touchMove', x + dx * i / 12, y + dy * i / 12);
+    await touch('touchEnd');
+  };
+  await pan(155, 510, 0, -470);
+  await pan(155, 450, 0, -390);
+  await pan(365, 250, -330, 0);
+  await pan(365, 250, -330, 0);
+  await settleLayout(page);
+  const { viewport, boxes } = await practiceGeometry(page);
+  for (const id of ['#next', '#reset']) {
+    const r = boxes[id];
+    assert.ok(r.left >= viewport.left && r.right <= viewport.right && r.top >= viewport.top && r.bottom <= viewport.bottom,
+      `${id} can be reached by touch panning at 2×: ${JSON.stringify({ r, viewport })}`);
+    assert.equal(await page.locator(id).evaluate(el => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      return document.elementFromPoint((left + right) / 2, (top + bottom) / 2)?.closest('button') === el;
+    }), true, `${id} has a reachable hit target`);
+  }
+  await page.locator('#reset').press('Enter');
+  await page.waitForFunction(() => document.getElementById('bar-number').value === '1', null, { timeout: 2000 });
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+  await settleLayout(page);
+  assertPracticeFits(await practiceGeometry(page), 'after zooming the phone back out');
 });

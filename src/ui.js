@@ -142,6 +142,9 @@
   function paneHeightFit(available) {
     return available > 0 && stream.d.height > 0 ? available / stream.d.height : 1;
   }
+  function fitScoreZoom(target) {
+    return Math.min(paneHeightFit(paneContent), Math.max(0.3, Math.min(2.6, target)));
+  }
   function baseZoom(available) {
     if (!(available > 0) || !(stream.d.height > 0)) return 1;
     const avgExtent = stream.end / Math.max(1, score.bars.length);
@@ -161,7 +164,7 @@
     viewWidth = w - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
     paneContent = h - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
     baseCur = baseZoom(paneContent);
-    zoom = Math.max(0.3, Math.min(2.6, Math.min(baseCur * userZoom, paneHeightFit(paneContent))));
+    zoom = fitScoreZoom(baseCur * userZoom);
     effWidth = Math.max(180, Math.floor(viewWidth / zoom));
     rows = Engraver.systems(score, effWidth);
     rowByBar = [];
@@ -176,9 +179,9 @@
     if (view === 'scroll') {
       const { d } = stream;
       elScore.innerHTML = `<div class="stream-score" style="height:${Math.round(d.height * zoom)}px"><div class="zoomer zoom-stream" style="width:${effWidth}px;height:${d.height}px;transform:scale(${zoom})">${Engraver.backdrop(stream, effWidth, hand)}<div class="stream-pan" tabindex="0" aria-label="Notenzeile horizontal verschieben"><div class="stream-track" style="width:${effWidth + stream.end - stream.start}px;height:${d.height}px"><div class="stream-strip"></div></div></div><div class="stream-guide" style="top:${d.right - 48}px;height:${d.left - d.right + 56}px" aria-hidden="true"></div></div></div>`;
-    } else elScore.innerHTML = `<div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand, null, fingeringDigits, fingeringCustom)}</div>`;
+    } else elScore.innerHTML = `<div class="page-score" style="height:${Math.round(stream.d.height * zoom)}px"><div class="zoomer zoom-page" style="width:${effWidth}px;height:${stream.d.height}px;transform:scale(${zoom})">${Engraver.row(rows[page], score, effWidth, hand, null, fingeringDigits, fingeringCustom)}</div></div>`;
     drawn = {
-      cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.firstElementChild,
+      cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.querySelector('.zoom-page') ?? elScore.firstElementChild,
       strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'),
       stream, knownLeft: 0,
     };
@@ -893,10 +896,8 @@
     if (!drawn || !stream) return;
     const outer = elScore.firstElementChild;
     if (!outer) return;
-    if (view === 'scroll') {
-      outer.style.height = `${Math.round(stream.d.height * zoom)}px`;
-      if (outer.firstElementChild) outer.firstElementChild.style.transform = `scale(${zoom})`;
-    } else outer.style.transform = `scale(${zoom})`;
+    outer.style.height = `${Math.round(stream.d.height * zoom)}px`;
+    if (outer.firstElementChild) outer.firstElementChild.style.transform = `scale(${zoom})`;
   }
   function commitZoom() {
     userZoom = Math.max(0.4, Math.min(2.5, zoom / (baseCur || 1)));
@@ -922,7 +923,7 @@
     const dist = pinchDistance();
     if (pinch.dist > 4 && dist > 4) {
       const target = pinch.zoom0 * dist / pinch.dist;
-      zoom = Math.max(0.3, Math.min(2.6, Math.min(target, paneHeightFit(paneContent))));
+      zoom = fitScoreZoom(target);
       applyZoomStyles();
     }
   });
@@ -1074,7 +1075,7 @@
           paintProfile();
         }
         else showStatus(reason === 'hands' ? 'Kein Fingersatz: Dieses MIDI braucht eindeutig benannte Handspuren (Left Hand und Right Hand).'
-          : 'Für dieses Stück gibt es keine geeigneten einfachen Passagen für automatische Fingersätze.');
+          : 'Dieses Stück ist zu groß für die Fingersatz-Funktion.');
       } catch {
         if (request !== fingeringRequest) return;
         showStatus('Fingersatz konnte nicht geladen werden.');
@@ -1133,8 +1134,9 @@
       }
       if (message && record === opened && fingeringDigits && choice.request === fingeringRequest) showStatus(message);
     }
-    function openFingerPicker(box, index) {
+    function openFingerPicker(target) {
       closeFingerPicker();
+      const box = target.getBoundingClientRect(), index = Number(target.dataset.note);
       const overrides = { ...record?.fingering?.overrides };
       delete overrides[index];
       const base = record ? Fingerer.suggestFingers(record.score, overrides) ?? '' : '';
@@ -1144,6 +1146,12 @@
       picker.className = 'finger-picker';
       picker.setAttribute('role', 'dialog');
       picker.setAttribute('aria-label', 'Fingersatz für diese Note');
+      if (target.dataset.fingeringPitch !== undefined) {
+        const label = document.createElement('span');
+        label.className = 'finger-pitch';
+        label.textContent = noteName(Number(target.dataset.fingeringPitch));
+        picker.append(label);
+      }
       const choose = finger => { closeFingerPicker(); saveFinger(index, finger); };
       for (const finger of [1, 2, 3, 4, 5]) {
         const option = document.createElement('button');
@@ -1161,10 +1169,13 @@
       revert.disabled = pending ? pending.finger === null : !fingeringCustom?.has(index);
       revert.onclick = () => choose(null);
       picker.append(revert);
+      const { offsetLeft: left = 0, offsetTop: top = 0, width = innerWidth, height = innerHeight } = window.visualViewport ?? {};
+      picker.style.maxWidth = `${Math.max(1, width - 16)}px`;
+      picker.style.maxHeight = `${Math.max(1, height - 16)}px`;
       document.body.append(picker);
       const fit = picker.getBoundingClientRect();
-      picker.style.left = `${Math.max(8, Math.min(innerWidth - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
-      picker.style.top = `${Math.max(8, Math.min(innerHeight - fit.height - 8, box.bottom + 6))}px`;
+      picker.style.left = `${Math.max(left + 8, Math.min(left + width - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
+      picker.style.top = `${Math.max(top + 8, Math.min(top + height - fit.height - 8, box.bottom + 6))}px`;
       fingerPicker = picker;
       picker.querySelector('button:not([disabled])')?.focus();
     }
@@ -1172,14 +1183,14 @@
       if (!record?.fingering || !fingeringDigits) return;
       const digit = e.target.closest('[data-note]');
       if (!digit || digit.dataset.note === undefined) return;
-      openFingerPicker(digit.getBoundingClientRect(), Number(digit.dataset.note));
+      openFingerPicker(digit);
     });
     elScore.addEventListener('keydown', e => {
       if (!['Enter', ' '].includes(e.key) || !record?.fingering || !fingeringDigits) return;
       const digit = e.target.closest('[data-note]');
       if (!digit || digit.dataset.note === undefined) return;
       e.preventDefault();
-      openFingerPicker(digit.getBoundingClientRect(), Number(digit.dataset.note));
+      openFingerPicker(digit);
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFingerPicker(); });
     window.addEventListener('pointerdown', e => {
@@ -1702,4 +1713,36 @@
       queued = requestAnimationFrame(() => { queued = 0; resize(); });
     }).observe(elScore);
   } else window.addEventListener('resize', () => resize());
+
+  // Browser zoom, browser chrome and keyboards can change only the visible
+  // part of the layout viewport. Size the workbench to that part, letting
+  // the existing pane observers reflow the notation and keys without seeking.
+  const visual = window.visualViewport;
+  if (visual) {
+    let frame = 0;
+    function fitPracticeViewport() {
+      frame = 0;
+      const { offsetLeft: left, offsetTop: top, width, height } = visual;
+      const root = document.documentElement;
+      // Below the minimum workbench size, retain native zoom/pan so compact
+      // controls keep their touch targets instead of being clipped at an edge.
+      const room = width >= 320 && height >= 250;
+      const fit = room && (Math.abs(left) > 0.5 || Math.abs(top) > 0.5
+        || Math.abs(width - root.clientWidth) > 0.5 || Math.abs(height - root.clientHeight) > 0.5);
+      if (fit) {
+        main.style.setProperty('--practice-top', `${top}px`);
+        main.style.setProperty('--practice-left', `${left}px`);
+        main.style.setProperty('--practice-width', `${width}px`);
+        main.style.setProperty('--practice-height', `${height}px`);
+      }
+      main.classList.toggle('visual-fit', fit);
+      if (typeof ResizeObserver !== 'function') { fitKeyboard(); resize(); }
+    }
+    const queueViewport = () => { if (!frame) frame = requestAnimationFrame(fitPracticeViewport); };
+    visual.addEventListener('resize', queueViewport);
+    visual.addEventListener('scroll', queueViewport);
+    window.addEventListener('resize', queueViewport);
+    document.addEventListener('fullscreenchange', queueViewport);
+    fitPracticeViewport();
+  }
 })();

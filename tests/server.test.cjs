@@ -357,6 +357,8 @@ test('hosted fingering is private to the catalogue and cached across server rest
     user.cookie = cookie;
     assert.deepEqual(await (await user.call('GET', url)).json(), first);
     assert.equal(statSync(cache).ino, inode, 'unchanged result is not recomputed and rewritten');
+    writeFileSync(cache, JSON.stringify({ version: 2, digits: '0000', reason: null }));
+    assert.deepEqual(await (await user.call('GET', url)).json(), first, 'a version-2 cache does not hide newer suggestions');
     assert.equal((await user.call('DELETE', `/api/music/${piece.id}`)).status, 200);
     assert.equal(existsSync(cache), false);
     assert.equal((await user.call('GET', url)).status, 404);

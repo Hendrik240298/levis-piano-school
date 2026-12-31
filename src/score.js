@@ -20,7 +20,7 @@ const Engraver = (() => {
     return glyph(`rest${baseVal}`, x, y - (baseVal === 32 ? 30 : 20), true)
       + (dotted.has(value) ? `<circle cx="${x + 10}" cy="${y - 25}" r="1.7" fill="currentColor"/>` : '');
   }
-  function chord(notes, value, hand, x, bottom, accidentals) {
+  function chord(notes, value, hand, x, bottom, accidentals, hit) {
     const pitches = [...new Set(notes.map(note => note.pitch))].sort((a, b) => a - b);
     const positions = pitches.map(p => diatonic(p) - base[hand]);
     const ys = positions.map(p => bottom - p * Y_STEP);
@@ -30,13 +30,14 @@ const Engraver = (() => {
     const headWidth = GLYPHS[head][1] - GLYPHS[head][0];
     const notesX = [];
     const ledger = new Map();
-    let body = '', marks = 0;
+    let body = '', hits = '', marks = 0;
     for (let i = 0; i < pitches.length; i++) {
       const p = pitches[i], pos = positions[i], y = ys[i];
       const offset = i && pos - positions[i - 1] <= 1 && notesX[i - 1] === x ? (up ? 1 : -1) * (headWidth - 1) : 0;
       const nx = x + offset;
       notesX.push(nx);
       body += glyph(head, nx, y, true);
+      if (hit) hits += hit(p, nx, y, headWidth);
       if (dotted.has(value)) body += `<circle cx="${nx + headWidth / 2 + 5}" cy="${y - (pos % 2 === 0 ? 5 : 0)}" r="1.8" fill="currentColor"/>`;
       const current = sharp.has(p % 12);
       if (notes.some(n => n.pitch === p && n.attack)) {
@@ -60,7 +61,7 @@ const Engraver = (() => {
       result += line(stemX, from, stemX, to);
       if (baseVal <= 4) result += glyph(`flag${up ? 'Up' : 'Down'}${baseVal === 4 ? 1 : baseVal === 2 ? 2 : 3}`, stemX, to);
     }
-    return result + body;
+    return result + body + hits;
   }
 
   function slots(bar) {
@@ -108,8 +109,26 @@ const Engraver = (() => {
     return { right, left, height: left + bottom };
   }
 
-  function withFingering(d, digits) {
-    return digits ? { right: d.right + 18, left: d.left + 18, height: d.height + 36 } : d;
+  const fingeringStep = 16, laneSizes = new WeakMap();
+  function attacksFor(notes, hand) {
+    const unique = new Map();
+    for (const note of notes) {
+      if (note.hand === hand && note.attack && !unique.has(note.pitch)) unique.set(note.pitch, note);
+    }
+    return [...unique.values()].sort((a, b) => b.pitch - a.pitch);
+  }
+  function withFingering(d, digits, score) {
+    if (!digits) return d;
+    if (!laneSizes.has(score)) {
+      const max = { right: 1, left: 1 };
+      for (const bar of score.bars) for (const [, { notes }] of slots(bar).columns) {
+        for (const h of ['right', 'left']) max[h] = Math.max(max[h], attacksFor(notes, h).length);
+      }
+      laneSizes.set(score, max);
+    }
+    const { right, left } = laneSizes.get(score);
+    const top = 18 + (right - 1) * fingeringStep, bottom = 18 + (left - 1) * fingeringStep;
+    return { right: d.right + top, left: d.left + top, height: d.height + top + bottom };
   }
   function meterGlyph(v, x, y) {
     const digits = [...String(v)];
@@ -175,7 +194,7 @@ const Engraver = (() => {
       }
       return a;
     }
-    return { states, d: withFingering(dimensions(score.bars), digits), start, end: offset, barAtPosition, digits, custom };
+    return { states, d: withFingering(dimensions(score.bars), digits, score), start, end: offset, barAtPosition, digits, custom };
   }
 
   function backdrop(scroll, width, hand) {
@@ -194,7 +213,7 @@ const Engraver = (() => {
   }
 
   function row(states, score, width, hand, scroll = null, digits = scroll?.digits, custom = scroll?.custom) {
-    const d = scroll?.d ?? withFingering(dimensions(states.map(s => s.bar)), digits), staffTop = d.right - 40;
+    const d = scroll?.d ?? withFingering(dimensions(states.map(s => s.bar)), digits, score), staffTop = d.right - 40;
     const minimum = scroll ? states.reduce((sum, s) => sum + s.extent, 0) : MUSIC_START + PAD + states.reduce((sum, s) => sum + s.minimum, 0);
     const svgWidth = Math.max(Math.floor(width), minimum);
     const extra = (svgWidth - minimum) / states.length;
@@ -225,9 +244,9 @@ const Engraver = (() => {
         }
         for (const r of rests) graphic += `<g class="${styleFor(r.hand)}">${rest(r.len, at, d[r.hand])}</g>`;
         for (const h of ['right', 'left']) {
-          const attacks = notes.filter(n => n.hand === h && n.attack);
+          const attacks = digits && (hand === 'both' || hand === h) ? attacksFor(notes, h) : [];
           const noteIndex = attacks.length === 1 ? attacks[0].fingerIndex : null;
-          const editable = digits && noteIndex != null && (hand === 'both' || hand === h);
+          const stacked = attacks.length > 1;
           const voices = new Map();
           for (const note of notes) if (note.hand === h) {
             const len = note.end - tick;
@@ -237,9 +256,13 @@ const Engraver = (() => {
           let voice = 0;
           for (const [len, ns] of voices) {
             const nx = at + Math.min(voice++, 2) * 4;
-            const voiceEditable = editable && ns.some(n => n.attack && n.fingerIndex === noteIndex);
+            const voiceEditable = noteIndex != null && ns.some(n => n.attack && n.fingerIndex === noteIndex);
             graphic += `<g class="notes ${styleFor(h)}${voiceEditable ? ' fingering-editable' : ''}" data-tick="${tick}" data-staff="${h}"${ns.some(n => n.attack) ? ' data-attack' : ''}${ns.some(n => !n.attack) ? ' data-continuation' : ''}${voiceEditable ? ` data-note="${noteIndex}" role="button" tabindex="0" aria-label="Fingersatz für diese Note ändern"` : ''}>`;
-            graphic += chord(ns, len, h, nx, d[h], acc[h]);
+            graphic += chord(ns, len, h, nx, d[h], acc[h], stacked ? (pitch, x, y, width) => {
+              const attack = attacks.find(n => n.pitch === pitch);
+              if (!attack || !ns.includes(attack)) return '';
+              return `<rect class="fingering-hit fingering-editable" data-note="${attack.fingerIndex}" data-fingering-pitch="${pitch}" role="button" tabindex="0" aria-label="Fingersatz für diese Note ändern" x="${x - width / 2}" y="${y - 4}" width="${width}" height="8" fill="transparent"/>`;
+            } : null);
             if (voiceEditable) {
               const ys = ns.map(n => d[h] - (diatonic(n.pitch) - base[h]) * Y_STEP);
               graphic += `<rect class="fingering-hit" x="${nx - 16}" y="${Math.min(...ys) - 16}" width="32" height="${Math.max(...ys) - Math.min(...ys) + 32}" fill="transparent"/>`;
@@ -252,10 +275,11 @@ const Engraver = (() => {
             }
             graphic += '</g>';
           }
-          if (editable) {
+          for (let i = 0; i < attacks.length; i++) {
+            const { fingerIndex: noteIndex, pitch } = attacks[i];
             const digit = digits[noteIndex], suggested = /^[1-5]$/.test(digit);
-            const y = h === 'right' ? 14 : d.height - 6;
-            graphic += `<text class="fingering-number${custom?.has(noteIndex) ? ' is-custom' : ''}${suggested ? '' : ' is-empty'}" data-note="${noteIndex}" x="${at}" y="${y}" text-anchor="middle">${suggested ? digit : '+'}</text>`;
+            const y = h === 'right' ? 14 + i * fingeringStep : d.height - 6 - (attacks.length - 1 - i) * fingeringStep;
+            graphic += `<text class="fingering-number${custom?.has(noteIndex) ? ' is-custom' : ''}${suggested ? '' : ' is-empty'}" data-note="${noteIndex}"${stacked ? ` data-fingering-pitch="${pitch}"` : ''} x="${at}" y="${y}" text-anchor="middle">${suggested ? digit : '+'}</text>`;
           }
         }
       });

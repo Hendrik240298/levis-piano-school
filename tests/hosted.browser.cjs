@@ -899,7 +899,10 @@ async function realFingering(t, withOverlay = true, bytes = handsMidi()) {
   const local = createServer({ dataDir, allowSetup: true });
   await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
-    await new Promise(resolve => local.close(resolve));
+    await new Promise(resolve => {
+      local.close(resolve);
+      local.closeAllConnections();
+    });
     await rm(dataDir, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${local.address().port}/`;
@@ -944,6 +947,207 @@ async function realFingering(t, withOverlay = true, bytes = handsMidi()) {
   }
   return { page, base, credentials, url, toggle, scoreDigits, keyDigits, firstDigit, open, choose, nextSave, overrides };
 }
+
+function gripMidi(right, left) {
+  const track = (name, frames) => {
+    const body = Buffer.from([0, 0xff, 3, name.length, ...Buffer.from(name),
+      ...frames.flatMap(pitches => [...pitches.flatMap(p => [0, 0x90, p, 80]),
+        ...pitches.flatMap((p, i) => [i ? 0 : 96, 0x80, p, 0])]), 0, 0xff, 0x2f, 0]);
+    return Buffer.concat([Buffer.from([77, 84, 114, 107, 0, 0, 0, body.length]), body]);
+  };
+  return Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96]),
+    track('Right Hand', right), track('Left Hand', left)]);
+}
+
+test('a plausible fallback is displayed like any other editable suggestion', async t => {
+  const { page, toggle, url, scoreDigits, choose, nextSave } = await realFingering(t, false, gripMidi([[60, 74]], [[48]]));
+  await toggle.click();
+  const digit = scoreDigits.and(page.locator('[data-note="1"]'));
+  const key = page.locator('#keyboard text[data-digit="60"]');
+  await digit.waitFor();
+  const value = await (await page.request.get(url)).json();
+  assert.equal(value.digits, '315');
+  assert.equal(await digit.textContent(), '1');
+  assert.equal(await key.textContent(), '1');
+  assert.equal(await digit.getAttribute('class'), 'fingering-number');
+  assert.equal(await key.getAttribute('class'), 'piano-finger');
+  const saved = nextSave(1);
+  await choose(1, 1);
+  assert.equal((await saved).status(), 200);
+  await digit.and(page.locator('.is-custom')).waitFor();
+  assert.equal(await key.getAttribute('class'), 'piano-finger');
+  assert.equal(await scoreDigits.and(page.locator('[data-note="2"]')).textContent(), '5');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await digit.click();
+  const reset = nextSave(null);
+  await page.getByRole('dialog').getByRole('button', { name: 'Vorschlag (1)', exact: true }).click();
+  assert.equal((await reset).status(), 200);
+  await digit.and(page.locator(':not(.is-custom)')).waitFor();
+  assert.equal(await digit.textContent(), '1');
+});
+
+test('a double stop without automatic digits can be annotated note by note', async t => {
+  const { page, toggle, url, scoreDigits, choose, nextSave, overrides, open } =
+    await realFingering(t, false, gripMidi([[60, 84]], [[48]]));
+  const lower = scoreDigits.and(page.locator('[data-note="1"]'));
+  const upper = scoreDigits.and(page.locator('[data-note="2"]'));
+  assert.equal(await scoreDigits.count(), 0, 'overlay remains opt-in');
+  await toggle.click();
+  await lower.waitFor();
+  assert.equal((await (await page.request.get(url)).json()).digits, '300');
+  assert.equal(await lower.textContent(), '+');
+  assert.equal(await upper.textContent(), '+');
+  assert.ok(Number(await upper.getAttribute('y')) < Number(await lower.getAttribute('y')));
+  const highTarget = page.locator('#score .notes [data-note="2"][role="button"]');
+  await highTarget.press('Enter');
+  assert.equal(await page.getByRole('dialog').getByText('C6', { exact: true }).count(), 1);
+  let saved = nextSave(5);
+  await page.getByRole('dialog').getByRole('button', { name: '5', exact: true }).click();
+  assert.equal((await saved).status(), 200);
+  await upper.filter({ hasText: '5' }).waitFor();
+  saved = nextSave(1);
+  await choose(1, 1);
+  assert.equal((await saved).status(), 200);
+  await lower.filter({ hasText: '1' }).waitFor();
+  for (const [pitch, finger] of [[60, '1'], [84, '5']]) {
+    await page.locator(`#keyboard text[data-digit="${pitch}"]`).filter({ hasText: finger }).waitFor();
+  }
+  assert.deepEqual(await overrides(), { 1: 1, 2: 5 });
+  await page.reload();
+  await open('Probe A');
+  await toggle.click();
+  await upper.filter({ hasText: '5' }).waitFor();
+  await lower.click();
+  saved = nextSave(null);
+  await page.getByRole('dialog').getByRole('button', { name: 'Vorschlag', exact: true }).click();
+  assert.equal((await saved).status(), 200);
+  await lower.filter({ hasText: '+' }).waitFor();
+  assert.deepEqual(await overrides(), { 2: 5 });
+});
+
+test('a saved grip correction reflows the paired tone and later left-hand notes', async t => {
+  const bytes = gripMidi([[62], [63], [64], [65]], [[53], [48, 52], [44], [43, 45]]);
+  const { page, scoreDigits, choose, nextSave, overrides } = await realFingering(t, true, bytes);
+  const digit = index => scoreDigits.and(page.locator(`[data-note="${index}"]`));
+  async function shown(indices) { return Promise.all(indices.map(i => digit(i).textContent())); }
+  const left = [0, 2, 3, 5, 7, 8], right = [1, 4, 6, 9];
+  const before = await shown(left), other = await shown(right);
+  assert.equal(before[2], '1');
+  assert.match(before[1], /^[23]$/);
+  let saved = nextSave(3);
+  await choose(3, 3);
+  assert.equal((await saved).status(), 200);
+  await digit(3).and(page.locator('.is-custom')).waitFor();
+  const after = await shown(left);
+  assert.equal(after[0], before[0]);
+  assert.match(after[1], /^[45]$/);
+  assert.equal(after[2], '3');
+  assert.notEqual(after[3], before[3], 'the following single note reflows');
+  assert.notDeepEqual(after.slice(4), before.slice(4), 'the following grip reflows');
+  assert.ok(Number(after[4]) > Number(after[5]));
+  assert.deepEqual(await shown(right), other);
+  assert.deepEqual(await overrides(), { 3: 3 }, 'only the edited finger is persisted');
+  await digit(3).click();
+  saved = nextSave(null);
+  await page.getByRole('dialog').getByRole('button', { name: 'Vorschlag (1)', exact: true }).click();
+  assert.equal((await saved).status(), 200);
+  await digit(3).filter({ hasText: '1' }).waitFor();
+  assert.deepEqual(await shown(left), before);
+});
+
+test('compact four- and five-tone grips display one ordered digit per pitch', async t => {
+  const left = [43, 45, 47, 48, 50], right = [60, 62, 64, 65];
+  const { page, toggle, scoreDigits, url, choose, nextSave, overrides } =
+    await realFingering(t, false, gripMidi([right], [left]));
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await scoreDigits.count(), 0);
+  await toggle.click();
+  await scoreDigits.first().waitFor();
+  const read = () => scoreDigits.evaluateAll(nodes => nodes.map(n => ({ pitch: Number(n.dataset.fingeringPitch),
+    finger: Number(n.textContent), y: Number(n.getAttribute('y')) })));
+  const digits = (await (await page.request.get(url)).json()).digits;
+  assert.match(digits, /^54321[1-5]{4}$/);
+  async function checkView() {
+    const stack = await read();
+    assert.deepEqual(stack.map(n => n.pitch), [...right].reverse().concat([...left].reverse()));
+    for (const [first, last] of [[0, 4], [4, 9]]) {
+      assert.ok(stack.slice(first, last).every((n, i) => !i || n.y > stack[first + i - 1].y));
+    }
+    for (const { pitch, finger } of stack) {
+      assert.equal(await page.locator(`#keyboard text[data-digit="${pitch}"]`).textContent(), String(finger));
+    }
+    assert.equal(await scoreDigits.evaluateAll(nodes => nodes.every(n => {
+      const box = n.getBBox(), { width, height } = n.ownerSVGElement.viewBox.baseVal;
+      return box.y >= 0 && box.y + box.height <= height && box.x >= 0 && box.x + box.width <= width;
+    })), true);
+    return stack;
+  }
+  const initial = await checkView();
+  const selected = initial[0].finger === 4 ? 5 : 4;
+  const saved = nextSave(selected);
+  await choose(selected, 8);
+  assert.equal((await saved).status(), 200);
+  await scoreDigits.and(page.locator('[data-note="8"].is-custom')).filter({ hasText: String(selected) }).waitFor();
+  const corrected = await checkView();
+  assert.notDeepEqual(corrected.slice(0, 4).map(n => n.finger), initial.slice(0, 4).map(n => n.finger));
+  assert.ok(corrected.slice(0, 4).every((n, i) => !i || n.finger < corrected[i - 1].finger));
+  assert.deepEqual(corrected.slice(4), initial.slice(4));
+  assert.deepEqual(await overrides(), { 8: selected });
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  await checkView();
+  await toggle.click();
+  assert.equal(await scoreDigits.count(), 0);
+});
+
+test('the fingering picker stays inside the visible practice viewport at browser zoom', async t => {
+  const solo = [60, 64], bass = [48, 52];
+  const { page, scoreDigits } = await realFingering(t, true, gripMidi([solo, solo, solo, solo], [bass, bass, bass, bass]));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: true });
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await page.waitForFunction(() => visualViewport.width === 512 && document.querySelector('main.app').clientWidth === 512);
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  const target = scoreDigits.and(page.locator('[data-note="15"]'));
+  await target.click();
+  const picker = page.getByRole('dialog', { name: 'Fingersatz für diese Note' });
+  await picker.waitFor();
+  assert.equal(await picker.evaluate(el => {
+    const r = el.getBoundingClientRect(), v = visualViewport;
+    return r.left >= v.offsetLeft && r.right <= v.offsetLeft + v.width
+      && r.top >= v.offsetTop && r.bottom <= v.offsetTop + v.height;
+  }), true);
+  await picker.getByRole('button', { name: '5', exact: true }).click();
+  await target.and(page.locator('.is-custom')).waitFor();
+});
+
+test('five-tone finger stacks remain tappable in a short score pane', async t => {
+  const bytes = gripMidi([[72, 74, 76, 77, 79]], [[31, 33, 35, 36, 38]]);
+  const { page, toggle, scoreDigits, choose, nextSave } = await realFingering(t, false, bytes);
+  await page.setViewportSize({ width: 390, height: 570 });
+  for (let i = 0; i < 7; i++) await page.locator('#pane-grip').press('ArrowUp');
+  await toggle.click();
+  await scoreDigits.first().waitFor();
+  const checkStack = async () => {
+    assert.equal(await scoreDigits.count(), 10);
+    const clipped = await scoreDigits.evaluateAll(nodes => {
+      const score = document.querySelector('#score').getBoundingClientRect();
+      return nodes.flatMap(n => {
+        const r = n.getBoundingClientRect();
+        const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        return r.top >= score.top && r.bottom <= score.bottom && hit === n ? [] :
+          [{ note: n.dataset.note, rect: [r.left, r.top, r.right, r.bottom], pane: [score.top, score.bottom], hit: hit?.id || hit?.getAttribute('class') }];
+      });
+    });
+    assert.deepEqual(clipped, [], 'each digit fits and receives taps inside the actual score pane');
+  };
+  await checkStack();
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  await checkStack();
+  const saved = nextSave(5);
+  await choose(5, 0);
+  assert.equal((await saved).status(), 200);
+  await scoreDigits.and(page.locator('[data-note="0"].is-custom')).waitFor();
+});
 
 test('hosted profiles restore on a fresh browser, including fingering, and stay private', async t => {
   const { page, base, credentials, toggle, firstDigit, open } = await realFingering(t, false);
@@ -1170,15 +1374,15 @@ test('later anchors preserve prefixes and reverting restores derived suggestions
   assert.deepEqual(await overrides(), {});
 });
 
-test('an unsuggested single note can be tapped to add a manual finger anchor', async t => {
+test('an isolated single note gets an editable middle-finger suggestion', async t => {
   const bytes = handSequenceMidi([60, 61, 84, 62, 64], [48, 50, 52, 53, 55]);
   const { page, url, scoreDigits, nextSave, overrides } = await realFingering(t, true, bytes);
   const initial = await (await page.request.get(url)).json();
-  assert.equal(initial.digits[5], '0', 'the isolated C6 has no automatic finger');
-  const placeholder = scoreDigits.and(page.locator('[data-note="5"]'));
-  await placeholder.waitFor();
-  assert.equal(await placeholder.textContent(), '+');
-  await placeholder.click();
+  assert.equal(initial.digits[5], '3');
+  const digit = scoreDigits.and(page.locator('[data-note="5"]'));
+  await digit.waitFor();
+  assert.equal(await digit.textContent(), '3');
+  await digit.click();
   const picker = page.getByRole('dialog', { name: 'Fingersatz für diese Note' });
   await picker.waitFor();
   await page.keyboard.press('Escape');
@@ -1187,15 +1391,15 @@ test('an unsuggested single note can be tapped to add a manual finger anchor', a
   const saved = nextSave(1);
   await picker.getByRole('button', { name: '1', exact: true }).click();
   await saved;
-  await placeholder.filter({ hasText: '1' }).waitFor();
-  assert.match(await placeholder.getAttribute('class'), /is-custom/);
+  await digit.filter({ hasText: '1' }).waitFor();
+  assert.match(await digit.getAttribute('class'), /is-custom/);
   assert.deepEqual(await overrides(), { 5: 1 });
-  await placeholder.click();
+  await digit.click();
   const reverted = nextSave(null);
-  await picker.getByRole('button', { name: 'Vorschlag', exact: true }).click();
+  await picker.getByRole('button', { name: 'Vorschlag (3)', exact: true }).click();
   await reverted;
-  await placeholder.filter({ hasText: '+' }).waitFor();
-  assert.equal(await placeholder.getAttribute('class'), 'fingering-number is-empty');
+  await digit.filter({ hasText: '3' }).waitFor();
+  assert.equal(await digit.getAttribute('class'), 'fingering-number');
   assert.deepEqual(await overrides(), {});
   await page.locator('#score .notes[data-note="5"]').press('Enter');
   await picker.waitFor();
@@ -1457,6 +1661,8 @@ test('hosted score scrubbing at 390px keeps the bar through keyboard toggle and 
   await page.getByRole('button', { name: 'Tempo', exact: true }).tap();
   const scroller = page.locator('.stream-pan');
   await scroller.waitFor();
+  // The pane observer can replace the scroller on the next frame after changing mode.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.waitForFunction(() => {
     const node = document.querySelector('.stream-pan');
     return node && node.scrollWidth > node.clientWidth;

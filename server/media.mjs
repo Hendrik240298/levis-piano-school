@@ -220,7 +220,7 @@ export function createMedia(dataDir, directory, byteLimit, fileLimit) {
             const value = JSON.parse(await handle.readFile('utf8'));
             if (value?.version === FINGERING_VERSION && (typeof value.digits === 'string'
               ? /^[0-5]+$/.test(value.digits) && value.reason === null
-              : value.digits === null && ['hands', 'passages'].includes(value.reason))) return value;
+              : value.digits === null && ['hands', 'size'].includes(value.reason))) return value;
           }
         } finally { await handle.close(); }
       } catch (error) {
@@ -237,7 +237,9 @@ export function createMedia(dataDir, directory, byteLimit, fileLimit) {
       try { score = Piano.makeScore(Piano.readMidi(bytes)); }
       catch { throw new RequestError(422, 'Die MIDI-Datei kann nicht für Fingersatz gelesen werden.'); }
       const digits = suggestFingers(score);
-      const value = { version: FINGERING_VERSION, digits, reason: digits ? null : score.explicitFingeringHands ? 'passages' : 'hands' };
+      const editable = score.explicitFingeringHands && score.timed.length <= MAX_FINGER_NOTES;
+      const value = { version: FINGERING_VERSION, digits: digits ?? (editable ? '0'.repeat(score.timed.length) : null),
+        reason: !score.explicitFingeringHands ? 'hands' : editable ? null : 'size' };
       // Derived data is disposable: a storage problem should not prevent practice.
       try {
         await mkdir(dir, { recursive: true, mode: 0o700 });

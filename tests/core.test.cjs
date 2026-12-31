@@ -20,7 +20,7 @@ const pianoTrack = [0, 0x90, 60, 80, 2, 64, 80, 94, 60, 0, 0, 64, 0,
   96, 0x90, 48, 80, 96, 0x80, 48, 0, ...end];
 const json = value => JSON.parse(JSON.stringify(value));
 
-test('fingering uses clearly named hands, looks ahead through scales and skips chords', async () => {
+test('fingering preserves both named-hand scales before a compact triad', async () => {
   const Piano = lib();
   const { suggestFingers } = await import('../server/fingering.mjs');
   const keys = [60, 62, 64, 65, 67, 69, 71, 72];
@@ -36,12 +36,126 @@ test('fingering uses clearly named hands, looks ahead through scales and skips c
   for (const [hand, expected] of [['right', '12312345'], ['left', '54321321']]) {
     assert.equal(score.timed.slice(0, 16).map((n, i) => n.hand === hand ? digits[i] : '').join(''), expected);
   }
-  assert.equal(digits.slice(-3), '000');
+  assert.equal(digits.slice(-3), '135');
   const ambiguous = Piano.makeScore({ ppq: 96, notes, names: new Map([[0, 'Right Hand'], [1, 'Piano']]) });
   assert.equal(suggestFingers(ambiguous), null);
 });
 
-test('blank fingering placeholders stay limited to single-note attacks', () => {
+test('fingering orders staggered double stops by pitch within each hand without reordering score indices', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    { track: 0, pitch: 64, start: 0, end: 96 }, { track: 0, pitch: 60, start: 2, end: 96 },
+    { track: 1, pitch: 48, start: 0, end: 96 }, { track: 1, pitch: 52, start: 2, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const digits = suggestFingers(score);
+  assert.equal(score.timed.map(note => note.pitch).join(','), '48,64,52,60');
+  assert.match(digits ?? '', /^[1-5]{4}$/);
+  assert.ok(digits[0] > digits[2], 'left-hand fingers descend as pitch rises');
+  assert.ok(digits[3] < digits[1], 'right-hand fingers ascend as pitch rises');
+});
+
+test('grip lookahead reserves a lower finger when the held common tone must stay down', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    { track: 0, pitch: 60, start: 0, end: 288 }, { track: 0, pitch: 64, start: 0, end: 84 },
+    { track: 0, pitch: 55, start: 96, end: 192 },
+    { track: 1, pitch: 48, start: 0, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const digits = suggestFingers(score);
+  const hand = score.timed.filter(note => note.hand === 'right').map(note => digits?.[note.index]).join('');
+  assert.match(hand, /^[1-5]{3}$/);
+  assert.ok(hand[2] < hand[0] && hand[0] < hand[1], 'the held C uses the same finger between the two attacks');
+});
+
+test('a comfortably reattacked common tone favors the same finger but permits a different manual digit', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    { track: 0, pitch: 60, start: 0, end: 80 }, { track: 0, pitch: 64, start: 0, end: 80, soundEnd: 180 },
+    { track: 0, pitch: 64, start: 96, end: 192 }, { track: 0, pitch: 69, start: 96, end: 192 },
+    { track: 1, pitch: 48, start: 0, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const base = suggestFingers(score);
+  assert.match(base, /^3[1-5]{4}$/);
+  assert.equal(base[2], base[3], 'prefer an unchanged finger on the repeated E when a viable grip permits it');
+  assert.match(suggestFingers(score, { 2: 3, 3: 2 }), /^3[12]32[345]$/, 'pedal sustain does not hold a finger');
+});
+
+test('a polyphonic override constrains the neighboring automatic chord digits', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    ...[60, 62, 65].map(pitch => ({ track: 0, pitch, start: 0, end: 96 })),
+    { track: 1, pitch: 48, start: 0, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  assert.equal(suggestFingers(score, { 1: 3 }), '3345');
+});
+
+test('a left-hand chord edit reflows its grip and following mixed attacks without changing the prefix', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const groups = [[52], [48, 52], [52], [48, 52]];
+  const score = lib().makeScore({ ppq: 96, notes: [
+    ...groups.flatMap((pitches, i) => pitches.map(pitch => ({ track: 1, pitch, start: 96 * i, end: 96 * (i + 1) }))),
+    ...[60, 62, 64, 65].map((pitch, i) => ({ track: 0, pitch, start: 96 * i, end: 96 * (i + 1) })),
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  const left = score.timed.filter(note => note.hand === 'left');
+  const forHand = (digits, hand) => score.timed.filter(note => note.hand === hand).map(note => digits[note.index]).join('');
+  const base = suggestFingers(score);
+  assert.equal(forHand(base, 'left'), '131131');
+  const upper = left[2].index;
+  const adjusted = suggestFingers(score, { [upper]: 3 });
+  assert.match(forHand(adjusted, 'left'), /^1[45]33[45]3$/);
+  assert.equal(forHand(adjusted, 'right'), forHand(base, 'right'));
+  const laterLower = left[4].index;
+  const twoEdits = suggestFingers(score, { [upper]: 3, [laterLower]: 4 });
+  assert.equal(forHand(twoEdits, 'left').slice(0, 4), forHand(adjusted, 'left').slice(0, 4));
+  assert.equal(twoEdits[laterLower], '4');
+  assert.equal(suggestFingers(score, { [upper]: 3 }), adjusted, 'reverting the later edit restores the earlier edit’s suffix');
+  assert.equal(suggestFingers(score, {}), base, 'reverting the last edit restores automatic digits');
+});
+
+test('conflicting explicit chord digits leave no contradictory automatic digit in the grip', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    ...[60, 64, 67].map(pitch => ({ track: 0, pitch, start: 0, end: 96 })),
+    { track: 1, pitch: 48, start: 0, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  assert.equal(suggestFingers(score, { 1: 2, 2: 2 }), '3220');
+});
+
+test('fingering abstains at an over-wide grip but recovers on both sides within the same phrase', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    ...[[0, [60, 64]], [96, [60, 77]], [192, [62, 65]]].flatMap(([start, pitches]) =>
+      pitches.map(pitch => ({ track: 0, pitch, start, end: start + 96 }))),
+    { track: 1, pitch: 48, start: 0, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  assert.match(suggestFingers(score), /^3[1-5]{2}00[1-5]{2}$/);
+});
+
+test('an unsolved six-pitch grip blanks its held component without blanking other grips', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    ...[[0, 96, [60, 64]], [96, 288, [60, 62]], [192, 288, [64, 65, 67, 69]], [288, 384, [60, 64]]]
+      .flatMap(([start, end, pitches]) => pitches.map(pitch => ({ track: 0, pitch, start, end }))),
+    { track: 1, pitch: 48, start: 0, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  assert.match(suggestFingers(score) ?? '', /^3[1-5]{2}000000[1-5]{2}$/);
+});
+
+test('a known held finger restarts suggestions after an unplayable grip becomes reachable', async () => {
+  const { suggestFingers } = await import('../server/fingering.mjs');
+  const score = lib().makeScore({ ppq: 96, notes: [
+    { track: 0, pitch: 60, start: 0, end: 288 },
+    { track: 0, pitch: 84, start: 0, end: 96 },
+    { track: 0, pitch: 64, start: 96, end: 192 },
+    { track: 0, pitch: 65, start: 192, end: 288 },
+    { track: 1, pitch: 48, start: 0, end: 96 },
+  ], names: new Map([[0, 'Right Hand'], [1, 'Left Hand']]) });
+  assert.equal(suggestFingers(score), '30000', 'do not guess a held finger that was never assigned');
+  assert.equal(suggestFingers(score, { 1: 1 }), '31034', 'use the held thumb once the wide note is released');
+  assert.equal(suggestFingers(score, { 1: 5 }), '35000', 'do not invent a crossing grip above a held little finger');
+});
+
+test('blank fingering placeholders address every attacked pitch of a chord', () => {
   const Piano = lib();
   const score = Piano.makeScore({ ppq: 96, notes: [
     { track: 0, pitch: 60, start: 0, end: 96 }, { track: 0, pitch: 64, start: 0, end: 96 },
@@ -53,8 +167,10 @@ test('blank fingering placeholders stay limited to single-note attacks', () => {
   const engraver = vm.runInNewContext(`${scoreScript}\nEngraver`, { GLYPHS: glyphs });
   const markup = engraver.row(engraver.systems(score, 1000)[0], score, 1000, 'both', null, '00000', null);
   const targets = [...markup.matchAll(/class="fingering-number[^"]*" data-note="(\d+)"/g)].map(match => Number(match[1])).sort((a, b) => a - b);
-  assert.deepEqual(targets, [0, 3, 4], 'the right-hand chord gets no placeholder or editable note target');
-  assert.equal((markup.match(/class="fingering-number is-empty"/g) ?? []).length, 3);
+  assert.deepEqual(targets, [0, 1, 2, 3, 4]);
+  assert.equal((markup.match(/class="fingering-number is-empty"/g) ?? []).length, 5);
+  assert.match(markup, /<rect class="fingering-hit fingering-editable" data-note="1" data-fingering-pitch="60"/);
+  assert.match(markup, /<rect class="fingering-hit fingering-editable" data-note="2" data-fingering-pitch="64"/);
 });
 
 test('fingering editing follows the attacking voice beside a tied continuation', () => {
