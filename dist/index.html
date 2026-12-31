@@ -85,7 +85,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.11.1</small>
+    <small class="hosted-version" id="hosted-version">v1.11.2</small>
   </div>
 </section>
 <main class="app">
@@ -1828,6 +1828,14 @@ globalThis.ReferenceAudio = (() => {
         && step.pitches.join() === steps[i].pitches.join())) {
       practice.adoptInput(prior);
       adopted = true;
+      // Attacks recorded while the correction was still moving belong to this
+      // cue; if they complete it, the chord was struck — credit it and carry on.
+      const settled = practice.confirm();
+      if (settled === 'advance' || settled === 'done') {
+        if (loop && settled === 'done') { practice.position = 0; waitRound = 1; }
+        else if (settled === 'done') { finished = true; feedback = 'done'; }
+        checkpoint();
+      }
     }
     // Uncredited attacks or a buffered early note are what a reset can lose.
     if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued))
@@ -2189,7 +2197,10 @@ globalThis.ReferenceAudio = (() => {
     trackPan();
     let result = null;
     const matched = hosted && fromMidi ? new Map() : null;
-    if (mode === 'wait' && canMatch()) {
+    // A scroll correction in motion keeps its cue: attacks struck while the
+    // notation is still moving are recorded for that cue (never advancing), and
+    // a correction settling on the same cue adopts them as its own input.
+    if (mode === 'wait' && !picking && target()) {
       const remaining = updateTravel(now);
       for (const event of events) if (target()) {
         const bar = target().bar + 1;
@@ -2197,7 +2208,7 @@ globalThis.ReferenceAudio = (() => {
         // What the app demanded at this instant; the evidence that lets a
         // later review tell a player's wrong note from a matcher bug.
         const expected = (event.data[0] & 0xf0) === 0x90 && event.data[2] > 0 ? target().pitches.slice() : null;
-        result = practice.message(event.data, event.source, pace === 'free' || remaining === 0);
+        result = practice.message(event.data, event.source, !panning && (pace === 'free' || remaining === 0));
         matched?.set(event, { bar, result, position, expected });
         if (result === 'early') {
           // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.

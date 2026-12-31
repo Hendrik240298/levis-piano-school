@@ -549,6 +549,29 @@ test('MIDI dropped while hidden or unfocused is diagnosed once per episode', asy
   assert.equal(await count(page), '2 / 3', 'after recovery the matcher accepts the chord again');
 });
 
+test('a scroll correction between chord attacks completes the chord at the settle', async t => {
+  const page = await open(t, [[0, 53], [192, 60], [192, 69], [384, 74]], 1024);
+  await page.locator('[data-pace="free"]').click();
+  await down(page, 53);
+  await up(page, 53);
+  await page.clock.runFor(875);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 3');
+  // The correction moves the notation while the player completes the chord.
+  await page.evaluate(() => {
+    const scroller = document.querySelector('.stream-pan');
+    scroller.scrollLeft -= 7;
+    scroller.dispatchEvent(new Event('scroll'));   // the correction is now in progress
+    window.stroke('A', 0x90, 69, 72);              // second chord tone, struck mid-correction
+    scroller.dispatchEvent(new Event('scrollend')); // the correction settles
+  });
+  assert.equal(await held(page, 60), 1);
+  assert.equal(await held(page, 69), 1, 'both keys are down');
+  assert.equal(await count(page), '2 / 3', 'the settled cue credits the mid-correction attack');
+  await down(page, 74);
+  assert.equal(await count(page), '3 / 3');
+});
+
 test('a keyboard-pane redraw before the native scroll event preserves the exact Tempo start at 390px', async t => {
   const page = await open(t, [[0, 60], [384, 65], [768, 67], [1152, 69]], 390);
   await page.locator('[data-mode="tempo"]').click();
