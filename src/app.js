@@ -137,10 +137,10 @@
   let selection = 0;
   let resumeGrid, journalStatus, resumeRequest = 0;
 
-  function librarySearch() {
-    const input = el('input', { type: 'search', 'aria-label': 'MIDI suchen', placeholder: 'MIDI suchen', maxlength: 100, required: true });
-    const submit = el('button', { type: 'submit', class: 'subtle', text: 'Suchen' });
-    const message = el('p', { class: 'screen-status', role: 'status' });
+  function showLibrary(trigger) {
+    const input = el('input', { type: 'search', 'aria-label': 'Stücktitel', placeholder: 'z. B. Für Elise', maxlength: 100, required: true });
+    const submit = el('button', { type: 'submit', class: 'primary', text: 'Suchen' });
+    const message = el('p', { class: 'sheet-status', role: 'status' });
     const items = el('ul', { class: 'catalogue library-items' });
     const results = el('section', { class: 'library-results', 'aria-label': 'Mutopia-Treffer', hidden: true }, message, items);
     const form = el('form', { class: 'library-search', role: 'search', 'aria-label': 'Mutopia' }, input, submit);
@@ -151,12 +151,15 @@
         add.disabled = true;
         notice.textContent = '';
         try {
-          const entry = await api('library', { method: 'POST', json: { id: item.id } });
+          await api('library', { method: 'POST', json: { id: item.id } });
           add.textContent = 'Im Katalog';
-          status.textContent = `„${entry.name}“ ist im Katalog.`;
+          const confirmation = `„${item.title}“ ist im Katalog.`;
+          if (!dialog.open) status.textContent = confirmation;
+          else if (add.isConnected) message.textContent = confirmation;
           refreshCatalog();
         } catch (error) {
-          notice.textContent = error.message;
+          if (!dialog.open) status.textContent = `„${item.title}“ konnte nicht hinzugefügt werden: ${error.message}`;
+          else notice.textContent = error.message;
           add.disabled = false;
         }
       } });
@@ -191,20 +194,28 @@
         if (active === request) { active = null; submit.disabled = false; }
       }
     });
-    return { form, results };
+    const dialog = sheet('MIDI suchen', [el('p', { class: 'sheet-intro', text: 'Gemeinfreie Klavierfassungen aus Mutopia.' }), form, results]);
+    dialog.classList.add('wide', 'library-sheet');
+    dialog.addEventListener('close', () => {
+      active?.abort();
+      active = null;
+      trigger.focus({ preventScroll: true });
+    });
+    input.focus({ preventScroll: true });
   }
 
   function buildCatalog() {
     const uploadInput = el('input', { type: 'file', multiple: true, hidden: true,
       accept: '.mid,.midi,.mp3,.wav,.ogg,.m4a,.aac,audio/midi' });
     const upload = el('button', { class: 'primary', type: 'button', text: 'Hochladen', onclick: () => uploadInput.click() });
-    const library = librarySearch();
+    const library = el('button', { class: 'subtle', type: 'button', text: 'MIDI suchen', 'aria-haspopup': 'dialog',
+      onclick: event => showLibrary(event.currentTarget) });
     const logout = el('button', { class: 'subtle', type: 'button', text: 'Abmelden', onclick: async () => {
       try { await api('logout', { method: 'POST' }); } catch { /* reload anyway */ }
       location.reload();
     } });
     const actions = el('div', { class: 'screen-actions' },
-      upload, library.form,
+      upload, library,
       el('button', { class: 'subtle', type: 'button', text: 'Übestatistik', onclick: showJournal }),
       el('button', { class: 'subtle', type: 'button', text: 'Feedback', onclick: showFeedback }),
       session.role === 'admin' ? el('button', { class: 'subtle', type: 'button', text: 'Verwaltung', onclick: showAdmin }) : null,
@@ -240,7 +251,7 @@
           el('span', { class: 'hosted-version', text: gateVersion.textContent })),
         el('span', { class: 'account', text: `Angemeldet als ${session.username}${session.role === 'admin' ? ' · Admin' : ''}` })),
       el('div', { class: 'screen-head' }, catalogHeading, actions),
-      uploadInput, library.results, status, journalStatus, resumeGrid,
+      uploadInput, status, journalStatus, resumeGrid,
       el('h3', { text: 'Zuletzt gespielt' }), recentGrid, recentEmpty,
       el('h3', { text: 'Katalog' }), tileGrid, tilesEmpty,
       el('p', { class: 'privacy', text: 'Katalogdateien sind für alle angemeldeten Nutzer sichtbar. MIDI-Übungsdaten bleiben auf diesem Server und sind in der App nur für dein Konto sichtbar.' }));

@@ -324,10 +324,9 @@ test('keyboard focus moves from the catalogue to practice and back to the origin
   await page.goto(origin);
   await focused(page, '.screen-head h2');
   await tileButton(page, 'Gültig').waitFor();
-  for (const [role, name] of [['button', 'Hochladen'], ['searchbox', 'MIDI suchen'], ['button', 'Suchen'],
-    ...['Übestatistik', 'Feedback', 'Abmelden', 'Gültig üben'].map(name => ['button', name])]) {
+  for (const name of ['Hochladen', 'MIDI suchen', 'Übestatistik', 'Feedback', 'Abmelden', 'Gültig üben']) {
     await page.keyboard.press('Tab');
-    assert.equal(await page.getByRole(role, { name, exact: true }).evaluate(control => control === document.activeElement), true, name);
+    assert.equal(await page.getByRole('button', { name, exact: true }).evaluate(control => control === document.activeElement), true, name);
   }
   await page.keyboard.press('Enter');
   await focused(page, '#piece-title');
@@ -439,6 +438,88 @@ test('feedback labels its field and clears failed reporting on retry', async t =
   assert.equal(await message.inputValue(), '');
 });
 
+test('library dialog keeps its controls visible while a long result list scrolls', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 560 }, hasTouch: true });
+  await catalogue(page, []);
+  await page.route(/\/api\/library\?q=Miniatur$/, route => json(route, Array.from({ length: 8 }, (_, index) => ({
+    id: String(index + 1), title: `Miniatur ${index + 1}`, composer: 'Test', edition: 'Testausgabe', license: 'Public Domain',
+    sourceUrl: `https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=${index + 1}`,
+  }))));
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'MIDI suchen' }).click();
+  const dialog = page.getByRole('dialog', { name: 'MIDI suchen' });
+  const input = dialog.getByRole('searchbox');
+  await input.fill('Miniatur');
+  await input.press('Enter');
+  const results = dialog.getByRole('region', { name: 'Mutopia-Treffer' });
+  await results.getByText('Miniatur 8').waitFor();
+  assert.ok(await results.evaluate(node => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop > 0;
+  }));
+  const close = dialog.getByRole('button', { name: 'Schließen' });
+  for (const control of [input, close]) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 560);
+  }
+  await page.setViewportSize({ width: 390, height: 160 });
+  const reachable = await dialog.evaluate(node => {
+    const pane = node.querySelector('.sheet-inner');
+    pane.scrollTop = pane.scrollHeight;
+    return pane.scrollTop > 0 && node.querySelector('.library-results').clientHeight > 0;
+  });
+  assert.ok(reachable, 'on a very short viewport the whole sheet scrolls');
+  const closeBox = await close.boundingBox();
+  assert.ok(closeBox && closeBox.y >= 0 && closeBox.y + closeBox.height <= 160);
+  await close.tap();
+  await dialog.waitFor({ state: 'detached' });
+});
+
+test('library dialog protects the catalogue scroll position behind its backdrop', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 560 } });
+  await catalogue(page, Array.from({ length: 20 }, (_, i) => piece(`item${i}`, `Übung ${i}`)));
+  await page.goto(origin);
+  await tileButton(page, 'Übung 19').waitFor();
+  const launch = page.getByRole('button', { name: 'MIDI suchen' });
+  await page.evaluate(() => scrollTo(0, 24));
+  const start = await page.evaluate(() => scrollY);
+  assert.ok(start > 0);
+  await launch.click();
+  await page.mouse.move(2, 4);
+  await page.mouse.wheel(0, 450);
+  const after = await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(scrollY)))));
+  assert.equal(after, start);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'MIDI suchen' }).waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => scrollY), start);
+  assert.equal(await launch.evaluate(node => node === document.activeElement), true);
+});
+
+test('library import reports a failure even if its dialog closes before the reply', async t => {
+  const page = await pageFor(t);
+  await catalogue(page, []);
+  const started = deferred(), release = deferred();
+  t.after(() => release.resolve());
+  await page.route(/\/api\/library(?:\?q=Miniatur)?$/, async route => {
+    if (route.request().method() === 'GET') return json(route, [{ id: '31', title: 'Miniatur' }]);
+    started.resolve();
+    await release.promise;
+    return json(route, { error: 'Testfehler beim Import' }, 503);
+  });
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'MIDI suchen' }).click();
+  const dialog = page.getByRole('dialog', { name: 'MIDI suchen' });
+  const input = dialog.getByRole('searchbox');
+  await input.fill('Miniatur');
+  await input.press('Enter');
+  await dialog.getByRole('button', { name: 'Hinzufügen' }).click();
+  await started.promise;
+  await dialog.getByRole('button', { name: 'Schließen' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  release.resolve();
+  await page.getByRole('status').getByText(/Miniatur.*Testfehler beim Import/).waitFor();
+});
+
 async function loopback(t, options) {
   const { createServer } = await import('../server/server.mjs');
   const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-browser-'));
@@ -451,7 +532,7 @@ async function loopback(t, options) {
   return `http://127.0.0.1:${local.address().port}/`;
 }
 
-test('real library search shows an optional sheet and imports without entering practice on a phone', async t => {
+test('real library search stays in its own dialog and imports without entering practice on a phone', async t => {
   const remote = 'https://www.mutopiaproject.org';
   const file = `${remote}/ftp/Test/mini`;
   const row = (id, name) => `<tr><td>Test</td><td><a href="cgibin/piece-info.cgi?id=${id}">${name}</a></td><td></td><td>Piano</td></tr>`;
@@ -473,10 +554,21 @@ test('real library search shows an optional sheet and imports without entering p
   await page.getByLabel('Benutzername').fill('LibraryTest');
   await page.getByLabel('Schlüssel', { exact: true }).fill(randomUUID());
   await page.getByRole('button', { name: 'Admin-Konto anlegen' }).click();
-  const input = page.getByRole('searchbox', { name: 'MIDI suchen' });
+  const searchButton = page.getByRole('button', { name: 'MIDI suchen', exact: true });
+  await searchButton.waitFor();
+  assert.equal(await page.locator('.screen input[type=search]').count(), 0, 'home has no inline search');
+  await searchButton.click();
+  const dialog = page.getByRole('dialog', { name: 'MIDI suchen' });
+  const input = dialog.getByRole('searchbox', { name: 'Stücktitel' });
+  await input.waitFor();
+  assert.equal(await input.evaluate(control => control === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await searchButton.evaluate(control => control === document.activeElement), true);
+  await page.keyboard.press('Enter');
   await input.fill('Miniatur');
   await input.press('Enter');
-  const results = page.getByRole('region', { name: 'Mutopia-Treffer' });
+  const results = dialog.getByRole('region', { name: 'Mutopia-Treffer' });
   const mainResult = results.getByRole('listitem').filter({ has: page.getByText('Miniatur', { exact: true }) });
   const withoutSheet = results.getByRole('listitem').filter({ hasText: 'Miniatur ohne Blatt' });
   await withoutSheet.getByRole('link', { name: 'Quelle' }).waitFor();
@@ -493,7 +585,12 @@ test('real library search shows an optional sheet and imports without entering p
   assert.equal(downloadCount, 0);
   assert.deepEqual(await (await page.request.get(`${base}api/music`)).json(), []);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   await mainResult.getByRole('button', { name: 'Hinzufügen' }).click();
+  await mainResult.getByText('Im Katalog', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Schließen', exact: true }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await searchButton.evaluate(control => control === document.activeElement), true);
   await tileButton(page, 'Miniatur').waitFor();
   assert.equal(downloadCount, 1);
   assert.equal(await practiceView(page).isVisible(), false);
