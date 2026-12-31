@@ -34,7 +34,7 @@
   let record, practiceAccount, fingeringDigits = null, fingeringCustom = null, fingeringRequest = 0;
   let fingeringEnabled = false, setFingering = () => {};
   let hand = 'both', mode = defaultProfile.mode, page = 0, finished = false, feedback = 'waiting', last = '';
-  let rows = [], rowByBar = [], viewWidth = 0, effWidth = 0, zoom = 1, drawn;
+  let rows = [], rowByBar = [], drawnRowBreak, viewWidth = 0, effWidth = 0, zoom = 1, drawn;
   let view = defaultProfile.view, pace = defaultProfile.pace, viewBar = 0, stream;
   let split = defaultProfile.split, keysTop = defaultProfile.keysTop, draggingPanes = false;
   let userZoom = defaultProfile.zoom, paneContent = 0, baseCur = 1;
@@ -58,6 +58,7 @@
   const currentBar = () => mode === 'wait' && target() ? target().bar : Piano.barAt(score, score.clock.toTick(atMs));
   const rowFirst = () => rows[page][0].bar.index;
   const rowLast = () => rows[page].at(-1).bar.index;
+  const rowBreak = () => view === 'page' ? loop?.first : undefined;
 
   function snapshot(position = atMs, exact = false) {
     const next = !exact && mode === 'wait' && !picking && !panning ? target() : null;
@@ -168,7 +169,8 @@
     baseCur = baseZoom(paneContent);
     zoom = fitScoreZoom(baseCur * userZoom);
     effWidth = Math.max(180, Math.floor(viewWidth / zoom));
-    rows = Engraver.systems(score, effWidth);
+    drawnRowBreak = rowBreak();
+    rows = Engraver.systems(score, effWidth, drawnRowBreak);
     rowByBar = [];
     rows.forEach((row, i) => row.forEach(({ bar: b }) => { rowByBar[b.index] = i; }));
     viewBar = bar;
@@ -515,7 +517,9 @@
     reseedWait(bar, exact, true, 'seek');
     finished = false;
     feedback = 'waiting';
-    showBar(!exact && (alignWait || view === 'scroll') && mode === 'wait' && target() ? target().bar : bar);
+    const displayBar = !exact && (alignWait || view === 'scroll') && mode === 'wait' && target() ? target().bar : bar;
+    if (rowBreak() !== drawnRowBreak) layout(displayBar, false);
+    else showBar(displayBar);
     paint();
     checkpoint();
   }
@@ -942,9 +946,14 @@
     committingBar = false;
   });
   $('reset').addEventListener('click', () => { picking = null; syncRange(); seek(loop?.first ?? 0, true); });
+  let swipe = null, suppressTapUntil = 0, scorePointerType;
+  function isScoreTouchClick(e) {
+    // Older click events lack pointerType; keyboard activation has no click count.
+    return (e.pointerType || (e.detail > 0 && scorePointerType)) === 'touch';
+  }
   function pickMeasure(e) {
-    // An editable note or its digit must not seek or pick loops.
-    if (e.target.closest('[data-note]')) return;
+    // Direct edits and the enlarged touch target do not seek or pick loops.
+    if (e.target.closest('[data-note]') || (isScoreTouchClick(e) && e.target.closest('.fingering-stack-hit'))) return;
     const node = e.target.closest('[data-bar].measure-hit');
     if (!node) return;
     const bar = Number(node.dataset.bar);
@@ -952,8 +961,8 @@
     else if (picking.first === null) { picking.first = bar; syncRange(); }
     else setRange(picking.first, bar);
   }
-  let swipe = null, suppressTapUntil = 0;
   elScore.addEventListener('pointerdown', e => {
+    scorePointerType = e.pointerType;
     suppressTapUntil = 0;
     swipe = e.pointerType === 'touch' && e.isPrimary && e.target.closest('.can-swipe')
       ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
@@ -1225,19 +1234,52 @@
       }
       if (message && record === opened && fingeringDigits && choice.request === fingeringRequest) showStatus(message);
     }
-    function openFingerPicker(target) {
+    function openFingerPicker(target, grip = null, anchor = grip?.querySelector('.fingering-stack-hit') ?? target) {
       closeFingerPicker();
-      const box = target.getBoundingClientRect(), index = Number(target.dataset.note);
-      const overrides = { ...record?.fingering?.overrides };
-      delete overrides[index];
-      const base = record ? Fingerer.suggestFingers(record.score, overrides) ?? '' : '';
-      const pending = fingerWrites.get(record.id)?.notes.get(index)?.latest;
-      const selected = pending ? (pending.finger === null ? base[index] : String(pending.finger)) : fingeringDigits[index];
+      const box = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
       const picker = document.createElement('div');
       picker.className = 'finger-picker';
       picker.setAttribute('role', 'dialog');
       picker.setAttribute('aria-label', 'Fingersatz für diese Note');
-      if (target.dataset.fingeringPitch !== undefined) {
+      if (grip) {
+        const label = document.createElement('span');
+        label.className = 'finger-pitch';
+        label.textContent = 'Note im Akkord wählen';
+        picker.append(label);
+        const pitches = document.createElement('div');
+        pitches.className = 'finger-pitches';
+        pitches.setAttribute('role', 'group');
+        pitches.setAttribute('aria-label', 'Note im Akkord');
+        for (const digit of grip.querySelectorAll('text[data-note]')) {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.textContent = noteName(Number(digit.dataset.fingeringPitch));
+          option.setAttribute('aria-pressed', String(digit === target));
+          option.onclick = () => openFingerPicker(digit, grip, box);
+          pitches.append(option);
+        }
+        picker.append(pitches);
+      }
+      if (target) addFingerChoices(picker, target, !grip);
+      const { offsetLeft: left = 0, offsetTop: top = 0, width = innerWidth, height = innerHeight } = window.visualViewport ?? {};
+      picker.style.maxWidth = `${Math.max(1, width - 16)}px`;
+      picker.style.maxHeight = `${Math.max(1, height - 16)}px`;
+      document.body.append(picker);
+      const fit = picker.getBoundingClientRect();
+      picker.style.left = `${Math.max(left + 8, Math.min(left + width - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
+      picker.style.top = `${Math.max(top + 8, Math.min(top + height - fit.height - 8, box.bottom + 6))}px`;
+      fingerPicker = picker;
+      const focus = picker.querySelector(target ? ':scope > button' : 'button');
+      focus?.focus({ preventScroll: true });
+    }
+    function addFingerChoices(picker, target, showPitch) {
+      const index = Number(target.dataset.note);
+      const overrides = { ...record.fingering.overrides };
+      delete overrides[index];
+      const base = Fingerer.suggestFingers(record.score, overrides) ?? '';
+      const pending = fingerWrites.get(record.id)?.notes.get(index)?.latest;
+      const selected = pending ? (pending.finger === null ? base[index] : String(pending.finger)) : fingeringDigits[index];
+      if (showPitch && target.dataset.fingeringPitch !== undefined) {
         const label = document.createElement('span');
         label.className = 'finger-pitch';
         label.textContent = noteName(Number(target.dataset.fingeringPitch));
@@ -1260,21 +1302,13 @@
       revert.disabled = pending ? pending.finger === null : !fingeringCustom?.has(index);
       revert.onclick = () => choose(null);
       picker.append(revert);
-      const { offsetLeft: left = 0, offsetTop: top = 0, width = innerWidth, height = innerHeight } = window.visualViewport ?? {};
-      picker.style.maxWidth = `${Math.max(1, width - 16)}px`;
-      picker.style.maxHeight = `${Math.max(1, height - 16)}px`;
-      document.body.append(picker);
-      const fit = picker.getBoundingClientRect();
-      picker.style.left = `${Math.max(left + 8, Math.min(left + width - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
-      picker.style.top = `${Math.max(top + 8, Math.min(top + height - fit.height - 8, box.bottom + 6))}px`;
-      fingerPicker = picker;
-      picker.querySelector('button:not([disabled])')?.focus();
     }
     elScore.addEventListener('click', e => {
-      if (!record?.fingering || !fingeringDigits) return;
+      if (e.defaultPrevented || !record?.fingering || !fingeringDigits) return;
       const digit = e.target.closest('[data-note]');
-      if (!digit || digit.dataset.note === undefined) return;
-      openFingerPicker(digit);
+      const grip = isScoreTouchClick(e) && (digit ?? e.target.closest('.fingering-stack-hit'))?.closest('[data-fingering-grip]');
+      if (grip) openFingerPicker(null, grip);
+      else if (digit) openFingerPicker(digit);
     });
     elScore.addEventListener('keydown', e => {
       if (!['Enter', ' '].includes(e.key) || !record?.fingering || !fingeringDigits) return;
@@ -1816,9 +1850,12 @@
       frame = 0;
       const { offsetLeft: left, offsetTop: top, width, height } = visual;
       const root = document.documentElement;
+      const field = document.activeElement;
+      const editingMeasure = field?.matches('#loop-from, #loop-to, #bar-number');
       // Below the minimum workbench size, retain native zoom/pan so compact
-      // controls keep their touch targets instead of being clipped at an edge.
-      const room = width >= 320 && height >= 250;
+      // controls keep their touch targets. At native scale, allow a little
+      // less room while typing so the focused field can stay above the keyboard.
+      const room = width >= 320 && height >= (editingMeasure && visual.scale <= 1.01 ? 220 : 250);
       const fit = room && (Math.abs(left) > 0.5 || Math.abs(top) > 0.5
         || Math.abs(width - root.clientWidth) > 0.5 || Math.abs(height - root.clientHeight) > 0.5);
       if (fit) {
@@ -1828,11 +1865,15 @@
         main.style.setProperty('--practice-height', `${height}px`);
       }
       main.classList.toggle('visual-fit', fit);
+      if (fit && editingMeasure && height < root.clientHeight - 0.5) {
+        field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
       if (typeof ResizeObserver !== 'function') { fitKeyboard(); resize(); }
     }
     const queueViewport = () => { if (!frame) frame = requestAnimationFrame(fitPracticeViewport); };
     visual.addEventListener('resize', queueViewport);
     visual.addEventListener('scroll', queueViewport);
+    main.addEventListener('focusin', queueViewport);
     window.addEventListener('resize', queueViewport);
     document.addEventListener('fullscreenchange', queueViewport);
     fitPracticeViewport();

@@ -546,6 +546,30 @@ test('mobile practice fits the visible viewport across fullscreen entry and exit
   assert.deepEqual(restored.boxes, normalGeometry.boxes, 'normal pane geometry returns');
 });
 
+test('a loop starts a new notation row at its first measure', async t => {
+  const page = await open(t);
+  const firstBar = () => page.locator('#score .measure-hit').first().getAttribute('data-bar');
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  assert.equal(await firstBar(), '0');
+  await page.locator('#loop').click();
+  await page.locator('#loop-to').fill('6');
+  await page.locator('#loop-to').press('Tab');
+  await page.locator('#loop-from').fill('2');
+  await page.locator('#loop-from').press('Tab');
+  assert.equal(await page.locator('#bar-number').inputValue(), '2');
+  assert.equal(await firstBar(), '1', 'no measure before the loop leads its first row');
+  await page.locator('#prev').click();
+  assert.equal(await firstBar(), '0', 'earlier measures remain accessible');
+  await page.locator('#reset').click();
+  assert.equal(await firstBar(), '1');
+  await page.getByRole('button', { name: 'Mitlaufend', exact: true }).click();
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  assert.equal(await firstBar(), '1');
+  await page.locator('#loop').click();
+  assert.equal(await page.locator('#bar-number').inputValue(), '2');
+  assert.equal(await firstBar(), '0', 'turning off the loop restores the normal row breaks');
+});
+
 test('a short visual viewport keeps practice panes and focused controls usable with the drawer open', async t => {
   const page = await open(t, { width: 1024, height: 768 }, { isMobile: true, hasTouch: true });
   const cdp = await page.context().newCDPSession(page);
@@ -570,6 +594,42 @@ test('a short visual viewport keeps practice panes and focused controls usable w
   await page.locator('#loop-to').press('Enter');
   assert.equal(await page.locator('#loop-to').inputValue(), '6', 'the scrollable drawer still allows editing');
   assertPracticeFits(await practiceGeometry(page), 'after using both forms');
+});
+
+test('focused measure fields remain visible while typing above a short visual viewport', async t => {
+  const page = await open(t, { width: 1024, height: 768 }, { isMobile: true, hasTouch: true });
+  await page.locator('#loop').tap();
+  const resizeVisualHeight = async height => {
+    await page.evaluate(height => {
+      // Model keyboard occlusion without changing the layout viewport or zoom.
+      if (height === null) delete visualViewport.height;
+      else Object.defineProperty(visualViewport, 'height', { configurable: true, value: height });
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, height);
+    await settleLayout(page);
+  };
+  for (const [id, height, value] of [['loop-from', 310, '2'], ['loop-to', 260, '6'], ['bar-number', 240, '3']]) {
+    const field = page.locator(`#${id}`);
+    await field.tap();
+    await resizeVisualHeight(height);
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type(value);
+    const geometry = await field.evaluate(input => {
+      const owner = input.closest('.chrome') ?? input.closest('main');
+      const { top, bottom } = input.getBoundingClientRect();
+      return { top, bottom, clipTop: Math.max(owner.getBoundingClientRect().top, visualViewport.offsetTop),
+        clipBottom: Math.min(owner.getBoundingClientRect().bottom, visualViewport.offsetTop + visualViewport.height),
+        focused: document.activeElement === input, value: input.value };
+    });
+    assert.ok(geometry.focused && geometry.top >= geometry.clipTop - 1 && geometry.bottom <= geometry.clipBottom + 1,
+      `#${id} remains visible without manual scrolling: ${JSON.stringify(geometry)}`);
+    assert.equal(geometry.value, value);
+    await field.press(id === 'bar-number' ? 'Enter' : 'Tab');
+    await resizeVisualHeight(null);
+    assert.equal(await field.inputValue(), value);
+  }
+  assert.equal(await page.locator('#bar-slider').inputValue(), '3');
+  assertPracticeFits(await practiceGeometry(page), 'after the visual viewport returns to full height');
 });
 
 test('a narrow phone screen still fits with about two bars', async t => {

@@ -893,7 +893,7 @@ test('conflicting hand digits stay in the score and leave the shared cue key unn
   assert.equal(await digit.textContent(), '');
 });
 
-async function realFingering(t, withOverlay = true, bytes = handsMidi()) {
+async function realFingering(t, withOverlay = true, bytes = handsMidi(), options) {
   const { createServer } = await import('../server/server.mjs');
   const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-fingering-'));
   const local = createServer({ dataDir, allowSetup: true });
@@ -906,7 +906,7 @@ async function realFingering(t, withOverlay = true, bytes = handsMidi()) {
     await rm(dataDir, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${local.address().port}/`;
-  const page = await pageFor(t);
+  const page = await pageFor(t, options);
   const credentials = { username: 'Probe', key: randomUUID() };
   assert.equal((await page.request.post(`${base}api/setup`, { data: credentials })).status(), 200);
   const a = await page.request.post(`${base}api/music`, { multipart: {
@@ -1147,6 +1147,81 @@ test('five-tone finger stacks remain tappable in a short score pane', async t =>
   await choose(5, 0);
   assert.equal((await saved).status(), 200);
   await scoreDigits.and(page.locator('[data-note="0"].is-custom')).waitFor();
+});
+
+test('mouse clicks beside stacked fingering digits select the measure', async t => {
+  const chord = [60, 64, 67];
+  const bytes = gripMidi([chord, [62], [64], [65], chord], [[48]]);
+  const { page } = await realFingering(t, true, bytes);
+  await page.getByRole('button', { name: 'Zeilen', exact: true }).click();
+  const barNumber = page.locator('#bar-number');
+  const picker = page.getByRole('dialog', { name: 'Fingersatz für diese Note' });
+  const clickBesideDigits = async bar => {
+    const stack = page.locator(`.measure-hit[data-bar="${bar - 1}"] .fingering-stack-hit`);
+    const point = await stack.evaluate(rect => {
+      const box = rect.getBoundingClientRect();
+      const x = Math.round(box.left + box.width / 5), y = Math.round(box.top + box.height / 2);
+      return { x, y, hitsBackdrop: document.elementFromPoint(x, y) === rect };
+    });
+    assert.equal(point.hitsBackdrop, true, `click lands on blank space beside the digits in bar ${bar}`);
+    await page.mouse.click(point.x, point.y);
+  };
+
+  assert.equal(await barNumber.inputValue(), '1');
+  await clickBesideDigits(2);
+  assert.equal(await barNumber.inputValue(), '2', 'off-glyph mouse click navigates to the second bar');
+  assert.equal(await picker.count(), 0);
+
+  await page.locator('#loop').click();
+  const from = page.locator('#loop-from'), to = page.locator('#loop-to');
+  await to.fill('1');
+  await to.press('Tab');
+  assert.deepEqual([await from.inputValue(), await to.inputValue()], ['1', '1']);
+  const loopPick = page.locator('#loop-pick');
+  await loopPick.click();
+  await clickBesideDigits(1);
+  assert.match(await page.locator('#loop-message').textContent(), /Start: Takt 1/);
+  await clickBesideDigits(2);
+  assert.equal(await loopPick.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual([await from.inputValue(), await to.inputValue()], ['1', '2']);
+  assert.equal(await picker.count(), 0);
+});
+
+test('touch selects a chord tone in the picker instead of requiring a precise score tap', async t => {
+  const bytes = gripMidi([[72, 74, 76, 77, 79]], [[31, 33, 35, 36, 38]]);
+  const { page, toggle, scoreDigits, nextSave, overrides } = await realFingering(t, false, bytes, {
+    viewport: { width: 390, height: 570 }, isMobile: true, hasTouch: true,
+  });
+  for (let i = 0; i < 7; i++) await page.locator('#pane-grip').press('ArrowUp');
+  await toggle.tap();
+  const high = scoreDigits.and(page.locator('[data-fingering-pitch="79"]'));
+  const picker = page.getByRole('dialog', { name: 'Fingersatz für diese Note' });
+  const notes = picker.getByRole('group', { name: 'Note im Akkord' });
+  for (const [view, name, finger, index, stored] of [
+    ['Mitlaufend', 'C5', 1, 5, { 5: 1 }], ['Zeilen', 'D5', 2, 6, { 5: 1, 6: 2 }],
+  ]) {
+    await page.getByRole('button', { name: view, exact: true }).tap();
+    if (view === 'Mitlaufend') await high.tap();
+    else {
+      const { x, y, width, height } = await high.boundingBox();
+      await page.touchscreen.tap(x - width * .15, y + height / 2);
+    }
+    await notes.waitFor();
+    assert.deepEqual(await notes.getByRole('button').allTextContents(), ['G5', 'F5', 'E5', 'D5', 'C5']);
+    assert.equal(await picker.getByRole('button', { name: '1', exact: true }).count(), 0, 'choose a pitch before a finger');
+    const option = notes.getByRole('button', { name, exact: true });
+    const box = await option.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, 'pitch buttons are touch sized');
+    await notes.getByRole('button', { name: 'G5', exact: true }).tap();
+    await option.tap();
+    assert.equal(await option.getAttribute('aria-pressed'), 'true');
+    const saved = nextSave(finger);
+    await picker.getByRole('button', { name: String(finger), exact: true }).tap();
+    assert.equal((await saved).status(), 200);
+    assert.deepEqual(await overrides(), stored);
+    await scoreDigits.and(page.locator(`[data-note="${index}"].is-custom`)).waitFor();
+    assert.equal(await page.locator('#bar-number').inputValue(), '1', 'editing is not navigation');
+  }
 });
 
 test('hosted profiles restore on a fresh browser, including fingering, and stay private', async t => {

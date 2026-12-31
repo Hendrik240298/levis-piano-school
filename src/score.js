@@ -141,12 +141,13 @@ const Engraver = (() => {
     return { bar, signature, ...s, minimum: Math.max(151, s.columns.length * COLUMN_GAP + (signature ? 53 : 20)) };
   }
 
-  function systems(score, width) {
+  function systems(score, width, breakBefore) {
     const rows = [];
     for (let i = 0; i < score.bars.length;) {
       let total = MUSIC_START + PAD;
       const row = [];
       while (i < score.bars.length && row.length < 4) {
+        if (row.length && i === breakBefore) break;
         const next = plan(score.bars[i], row.at(-1)?.bar);
         if (row.length && total + next.minimum > width) break;
         total += next.minimum;
@@ -247,6 +248,10 @@ const Engraver = (() => {
           const attacks = digits && (hand === 'both' || hand === h) ? attacksFor(notes, h) : [];
           const noteIndex = attacks.length === 1 ? attacks[0].fingerIndex : null;
           const stacked = attacks.length > 1;
+          const digitTop = h === 'right' ? 14 : d.height - 6 - (attacks.length - 1) * fingeringStep;
+          if (stacked) {
+            graphic += `<g data-fingering-grip><rect class="fingering-stack-hit" aria-hidden="true" x="${at - COLUMN_GAP / 2}" y="${digitTop - 14}" width="${COLUMN_GAP}" height="${attacks.length * fingeringStep}" fill="transparent"/>`;
+          }
           const voices = new Map();
           for (const note of notes) if (note.hand === h) {
             const len = note.end - tick;
@@ -278,9 +283,10 @@ const Engraver = (() => {
           for (let i = 0; i < attacks.length; i++) {
             const { fingerIndex: noteIndex, pitch } = attacks[i];
             const digit = digits[noteIndex], suggested = /^[1-5]$/.test(digit);
-            const y = h === 'right' ? 14 + i * fingeringStep : d.height - 6 - (attacks.length - 1 - i) * fingeringStep;
+            const y = digitTop + i * fingeringStep;
             graphic += `<text class="fingering-number${custom?.has(noteIndex) ? ' is-custom' : ''}${suggested ? '' : ' is-empty'}" data-note="${noteIndex}"${stacked ? ` data-fingering-pitch="${pitch}"` : ''} x="${at}" y="${y}" text-anchor="middle">${suggested ? digit : '+'}</text>`;
           }
+          if (stacked) graphic += '</g>';
         }
       });
       graphic += line(end, staffTop, end, d.left, 'barline');
