@@ -324,9 +324,10 @@ test('keyboard focus moves from the catalogue to practice and back to the origin
   await page.goto(origin);
   await focused(page, '.screen-head h2');
   await tileButton(page, 'Gültig').waitFor();
-  for (const name of ['Hochladen', 'Übestatistik', 'Feedback', 'Abmelden', 'Gültig üben']) {
+  for (const [role, name] of [['button', 'Hochladen'], ['searchbox', 'MIDI suchen'], ['button', 'Suchen'],
+    ...['Übestatistik', 'Feedback', 'Abmelden', 'Gültig üben'].map(name => ['button', name])]) {
     await page.keyboard.press('Tab');
-    assert.equal(await page.getByRole('button', { name, exact: true }).evaluate(button => button === document.activeElement), true, name);
+    assert.equal(await page.getByRole(role, { name, exact: true }).evaluate(control => control === document.activeElement), true, name);
   }
   await page.keyboard.press('Enter');
   await focused(page, '#piece-title');
@@ -438,10 +439,10 @@ test('feedback labels its field and clears failed reporting on retry', async t =
   assert.equal(await message.inputValue(), '');
 });
 
-async function loopback(t) {
+async function loopback(t, options) {
   const { createServer } = await import('../server/server.mjs');
   const dataDir = await mkdtemp(path.join(tmpdir(), 'lps-browser-'));
-  const local = createServer({ dataDir, allowSetup: true });
+  const local = createServer({ dataDir, allowSetup: true, ...options });
   await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     await new Promise(resolve => local.close(resolve));
@@ -449,6 +450,57 @@ async function loopback(t) {
   });
   return `http://127.0.0.1:${local.address().port}/`;
 }
+
+test('real library search shows an optional sheet and imports without entering practice on a phone', async t => {
+  const remote = 'https://www.mutopiaproject.org';
+  const file = `${remote}/ftp/Test/mini`;
+  const row = (id, name) => `<tr><td>Test</td><td><a href="cgibin/piece-info.cgi?id=${id}">${name}</a></td><td></td><td>Piano</td></tr>`;
+  let downloadCount = 0;
+  const base = await loopback(t, { libraryFetch: async input => {
+    const url = new URL(input);
+    if (url.pathname === '/piece-list.html') return new Response(`<table>${row(30, 'Miniatur')}${row(31, 'Miniatur ohne Blatt')}</table>`);
+    if (url.pathname === '/cgibin/piece-info.cgi') return new Response(`<table>
+      <tr><td><b>Instrument(s):</b> Piano</td><td><b>Source:</b> Breitkopf &amp; Härtel, 1890</td><td><b>Copyright:</b> Public Domain</td></tr>
+      <tr><td><a href="${file}.mid">MIDI</a></td>
+      ${url.searchParams.get('id') === '30' ? `<td><a href="${file}-a4.pdf">PDF</a></td>` : ''}</tr></table>`);
+    assert.equal(url.href, `${file}.mid`);
+    downloadCount++;
+    return new Response(midi(65));
+  } });
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 } });
+  await page.context().route(`${file}-a4.pdf`, route => route.fulfill({ contentType: 'text/html', body: 'PDF fixture' }));
+  await page.goto(base);
+  await page.getByLabel('Benutzername').fill('LibraryTest');
+  await page.getByLabel('Schlüssel', { exact: true }).fill(randomUUID());
+  await page.getByRole('button', { name: 'Admin-Konto anlegen' }).click();
+  const input = page.getByRole('searchbox', { name: 'MIDI suchen' });
+  await input.fill('Miniatur');
+  await input.press('Enter');
+  const results = page.getByRole('region', { name: 'Mutopia-Treffer' });
+  const mainResult = results.getByRole('listitem').filter({ has: page.getByText('Miniatur', { exact: true }) });
+  const withoutSheet = results.getByRole('listitem').filter({ hasText: 'Miniatur ohne Blatt' });
+  await withoutSheet.getByRole('link', { name: 'Quelle' }).waitFor();
+  assert.equal(await withoutSheet.getByRole('link', { name: 'Notenblatt (PDF)' }).count(), 0);
+  const pdf = mainResult.getByRole('link', { name: 'Notenblatt (PDF)' });
+  assert.equal(await pdf.getAttribute('href'), `${file}-a4.pdf`);
+  assert.equal(await mainResult.getByRole('link', { name: 'Quelle' }).getAttribute('href'), `${remote}/cgibin/piece-info.cgi?id=30`);
+  const popup = page.waitForEvent('popup');
+  await pdf.click();
+  const sheet = await popup;
+  await sheet.getByText('PDF fixture').waitFor();
+  await sheet.close();
+  assert.equal(await input.inputValue(), 'Miniatur');
+  assert.equal(downloadCount, 0);
+  assert.deepEqual(await (await page.request.get(`${base}api/music`)).json(), []);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await mainResult.getByRole('button', { name: 'Hinzufügen' }).click();
+  await tileButton(page, 'Miniatur').waitFor();
+  assert.equal(downloadCount, 1);
+  assert.equal(await practiceView(page).isVisible(), false);
+  assert.deepEqual(await (await page.request.get(`${base}api/recent`)).json(), []);
+  await tileButton(page, 'Miniatur').click();
+  await currentTitle(page, 'Miniatur').waitFor();
+});
 
 test('real loopback server saves only the successfully opened score to recents', async t => {
   const base = await loopback(t);

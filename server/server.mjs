@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { atomicWrite, fileInfo, JsonStore, sameFile, serialQueue } from './store.mjs';
 import { changeAccounts, createAccountStore, inspectAccounts, isAccountId, isHash, isObject, newAccountId, own, validName } from './accounts.mjs';
 import { AUDIO_LIMIT, compactPlays, createMedia, RequestError, validatePlays } from './media.mjs';
+import { createMutopia } from './mutopia.mjs';
 import { parseMultipart } from './multipart.mjs';
 import { createPractice, PRACTICE_JSON_LIMIT } from './practice.mjs';
 import { createDiagnostics, DIAGNOSTIC_JSON_LIMIT } from './diagnostics.mjs';
@@ -136,6 +137,7 @@ export function createServer(options = {}) {
   const media = createMedia(dataDir, musicDir,
     quota(options.maxMediaBytes ?? process.env.MAX_MEDIA_BYTES, 512 * 1024 * 1024),
     quota(options.maxMediaFiles ?? process.env.MAX_MEDIA_FILES, 1000));
+  const library = createMutopia(options.libraryFetch);
   const plays = new JsonStore(path.join(dataDir, 'plays.json'), [], validatePlays);
   const fingers = new JsonStore(path.join(dataDir, 'fingers.json'), {}, validateFingers);
   const profileFile = path.join(dataDir, 'profiles.json');
@@ -476,6 +478,14 @@ export function createServer(options = {}) {
         if (!Number.isInteger(slot) || !profileSlots.includes(String(slot)) || !value) throw new RequestError(400, 'Ungültiges Profil.');
         await withProfiles(() => profiles.update(draft => { (draft[user.id] ??= {})[slot] = value; }));
         return sendJson(res, 200, { slot, profile: value });
+      }
+    }
+
+    if (step === 'library' && route.length === 2) {
+      if (method === 'GET') return sendJson(res, 200, await library.search(query.get('q')));
+      if (method === 'POST') {
+        const { id } = await readJson(req, 1024);
+        return sendJson(res, 200, await media.upload(await library.download(id), user, authorize));
       }
     }
 

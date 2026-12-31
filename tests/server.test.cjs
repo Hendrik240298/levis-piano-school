@@ -306,6 +306,109 @@ test('server: plays feed the personal recently-played list', async () => {
 });
 
 const TEST_MIDI = Buffer.from('4d546864000000060000000100604d54726b0000000c00903c4060803c0000ff2f00', 'hex');
+
+test('library: search eligible sources without writes, then import the exact MIDI once', async () => {
+  const origin = 'https://www.mutopiaproject.org';
+  const file = `${origin}/ftp/Fixture/Study/study`;
+  const row = (id, instrument = 'Piano') => `<tr><td>Test &amp; Sohn</td><td><a href="cgibin/piece-info.cgi?id=${id}">Übungsstück</a></td><td>Op. 3</td><td>${instrument}</td></tr>`;
+  const requests = [];
+  let midiBytes = 'bad file', eligible = true, offline = false;
+  const libraryFetch = async (input, options) => {
+    const url = new URL(input);
+    requests.push(url);
+    assert.equal(url.origin, origin);
+    assert.equal(options.redirect, 'error');
+    if (offline) throw new Error('test outage');
+    if (url.pathname === '/piece-list.html') return new Response(`<table>${row(20)}${row(21, 'Piano, Violin')}${row(22)}${row(23)}${row(24)}${row(25)}${row(26)}${row(27)}</table>`);
+    if (url.pathname === '/cgibin/piece-info.cgi') {
+      const id = url.searchParams.get('id');
+      assert.notEqual(id, '21');
+      if (id === '26') return new Response(null, { status: 404 });
+      const midi = id === '24' ? 'https://other.invalid/ftp/study' : file;
+      const source = id === '27' ? 'Unpublished manuscript, 1850' : `Breitkopf &amp; Härtel, ${id === '22' ? '2000' : '1890'}`;
+      return new Response(`<table><tr><td><b>Instrument(s):</b> Piano</td></tr>
+        <tr><td><b>Source:</b> ${source}</td>
+        <td><b>Copyright:</b> <a href="../legal.html#publicdomain">${id === '23' || !eligible ? 'CC BY 4.0' : 'Public Domain'}</a></td></tr>
+        ${id === '25' ? '<tr><td><b>Arranger:</b> A modern arranger</td></tr>' : ''}
+        <tr><td><a href="${midi}.mid">MIDI file</a></td>
+        <td><a href="${file}-a4.pdf">A4 PDF files</a></td></tr></table>`);
+    }
+    assert.equal(url.href, `${file}.mid`);
+    return new Response(midiBytes);
+  };
+  const { base, dataDir, stop } = await startServer({ libraryFetch });
+  const admin = client(base);
+  const search = '/api/library?q=ubungsstuck';
+  const catalogue = () => admin.call('GET', '/api/music').then(res => res.json());
+  const add = id => admin.call('POST', '/api/library', { json: { id } });
+  try {
+    assert.equal((await admin.call('GET', search)).status, 401);
+    assert.equal(requests.length, 0);
+    assert.equal((await admin.call('POST', '/api/setup', { json: { username: 'Hendrik', key: ADMIN_KEY } })).status, 200);
+    assert.deepEqual(await catalogue(), []);
+    assert.equal((await add('27')).status, 404, 'a date alone does not establish a published edition');
+    const response = await admin.call('GET', search);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), [{ id: '20', title: 'Übungsstück', composer: 'Test & Sohn', catalogue: 'Op. 3',
+      provider: 'Mutopia', edition: 'Breitkopf & Härtel, 1890', license: 'Public Domain',
+      sourceUrl: `${origin}/cgibin/piece-info.cgi?id=20`, sheetUrl: `${file}-a4.pdf` }]);
+    assert.ok(requests.every(url => !url.pathname.endsWith('.mid') && !url.searchParams.has('q')));
+    assert.deepEqual(await catalogue(), []);
+    assert.equal((await add('https://other.invalid/path')).status, 400);
+    assert.equal((await add('22')).status, 404);
+    assert.equal((await add('20')).status, 422);
+    // Valid SMF input that cannot open in the app: the note spans over 1,500 bars.
+    midiBytes = Buffer.from('4d546864000000060000000100604d54726b0000000e00903c40ffff7f803c0000ff2f00', 'hex');
+    assert.equal((await add('20')).status, 422);
+    assert.deepEqual(await catalogue(), []);
+    eligible = false;
+    const count = requests.filter(url => url.pathname.endsWith('.mid')).length;
+    assert.equal((await add('20')).status, 404, 'import checks the current licence');
+    assert.equal(requests.filter(url => url.pathname.endsWith('.mid')).length, count);
+    eligible = true;
+    midiBytes = TEST_MIDI;
+    const added = await add('20');
+    assert.equal(added.status, 200);
+    const item = await added.json();
+    assert.equal(item.name, 'Übungsstück');
+    assert.equal(item.source.sourceUrl, `${origin}/cgibin/piece-info.cgi?id=20`);
+    assert.equal((await (await add('20')).json()).id, item.id);
+    assert.deepEqual(await catalogue(), [item]);
+    const stored = await admin.call('GET', `/api/music/${item.id}/file`);
+    assert.deepEqual(Buffer.from(await stored.arrayBuffer()), TEST_MIDI);
+    assert.deepEqual(await (await admin.call('GET', '/api/recent')).json(), []);
+    offline = true;
+    assert.equal((await admin.call('GET', search)).status, 502);
+    assert.deepEqual(await catalogue(), [item]);
+    offline = false;
+    rmSync(path.join(dataDir, 'music', `${item.id}.mid`));
+    assert.equal((await add('20')).status, 503, 'a missing stored file is not a successful duplicate import');
+  } finally { await stop(); }
+});
+
+test('library: a search slot stays occupied while siblings of a failed detail request finish', async () => {
+  const { createMutopia } = await import('../server/mutopia.mjs');
+  const row = id => `<tr><td>Test</td><td><a href="cgibin/piece-info.cgi?id=${id}">Miniatur</a></td><td></td><td>Piano</td></tr>`;
+  let release, allStarted, held = 0;
+  const wait = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { allStarted = resolve; });
+  const library = createMutopia(async input => {
+    const url = new URL(input);
+    if (url.pathname === '/piece-list.html') return new Response(`<table>${row(30)}${row(31)}</table>`);
+    if (url.searchParams.get('id') === '30') return new Response(null, { status: 503 });
+    if (++held === 2) allStarted();
+    await wait;
+    return new Response(null, { status: 404 });
+  });
+  const active = Promise.allSettled([library.search('Miniatur'), library.search('Miniatur')]);
+  try {
+    await started;
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(library.search('Miniatur'), { status: 503 });
+    assert.equal(held, 2);
+  } finally { release(); await active; }
+  assert.deepEqual((await active).map(result => result.reason?.status), [502, 502]);
+});
 async function setup(base) {
   const admin = client(base);
   assert.equal((await admin.call('POST', '/api/setup', { json: { username: 'Admin', key: ADMIN_KEY } })).status, 200);

@@ -153,12 +153,20 @@ export function createMedia(dataDir, directory, byteLimit, fileLimit) {
       await authorize();
       await index.assertAvailable();
       const list = await index.load();
+      const source = part.source;
+      const existing = source && list.find(entry => entry.source?.provider === source.provider && entry.source.id === source.id);
+      if (existing) {
+        try { await checkFiles([existing]); }
+        catch { throw new RequestError(503, 'Der Katalogeintrag ist vorhanden, aber seine MIDI-Datei ist nicht lesbar.'); }
+        return view(existing, user);
+      }
       const used = await reconcile(list);
       if (used.bytes + part.data.length > byteLimit || used.files >= fileLimit) throw new RequestError(413, 'Der Katalogspeicher ist voll.');
       let entry, file;
       do {
         const id = randomBytes(12).toString('hex');
         entry = { id, name, ext, kind, uploadedBy: user.username, ownerId: user.id, uploadedAt: new Date().toISOString(), bytes: part.data.length };
+        if (source) entry.source = source;
         file = pathname(fileName(entry));
       } while (list.some(item => item.id === entry.id) || await fileInfo(file));
       await atomicWrite(file, part.data);

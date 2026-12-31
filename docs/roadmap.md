@@ -5,6 +5,7 @@ Levi’s soll am eigenen Digitalpiano drei Fragen beantworten: **Wie klingt die 
 ## Diese Ausbaustufe
 
 - [x] Eigene MIDI-Dateien im Katalog sammeln und direkt öffnen; eine zusätzliche Audiodatei ist für die Vorschau nicht nötig.
+- [x] Titel bei Mutopia suchen, zur konkreten Fassung Quelle und optional das PDF ansehen und gemeinfreie Solo-Klavier-MIDIs gezielt hinzufügen. Keine vorinstallierten Stücke.
 - [x] **Anhören** aus dem MIDI im Browser: Klavierklang, Originaleinsätze und Dauern, Anschlagstärke, Tempowechsel, Sustain, Tempoauswahl, Handfilter und Loop. Stummes Mitspielen bleibt möglich.
 - [x] **Weiterüben**: Position, Schleife, Hand, Modus und Tempo im eigenen Konto speichern, nach dem Neuladen wiederherstellen und nicht automatisch abspielen.
 - [x] **Profil 1–3**: Drei persönliche Einstellungen für Übemodus und Ansicht speichern und an derselben Stelle wechseln, ohne Hand, Schleife oder Übeposition zu ersetzen.

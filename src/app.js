@@ -137,16 +137,74 @@
   let selection = 0;
   let resumeGrid, journalStatus, resumeRequest = 0;
 
+  function librarySearch() {
+    const input = el('input', { type: 'search', 'aria-label': 'MIDI suchen', placeholder: 'MIDI suchen', maxlength: 100, required: true });
+    const submit = el('button', { type: 'submit', class: 'subtle', text: 'Suchen' });
+    const message = el('p', { class: 'screen-status', role: 'status' });
+    const items = el('ul', { class: 'catalogue library-items' });
+    const results = el('section', { class: 'library-results', 'aria-label': 'Mutopia-Treffer', hidden: true }, message, items);
+    const form = el('form', { class: 'library-search', role: 'search', 'aria-label': 'Mutopia' }, input, submit);
+    let active;
+    const link = (href, label) => href && el('a', { class: 'library-link', href, target: '_blank', rel: 'noopener noreferrer', text: label });
+    function result(item) {
+      const add = el('button', { class: 'subtle', type: 'button', text: 'Hinzufügen', onclick: async () => {
+        add.disabled = true;
+        notice.textContent = '';
+        try {
+          const entry = await api('library', { method: 'POST', json: { id: item.id } });
+          add.textContent = 'Im Katalog';
+          status.textContent = `„${entry.name}“ ist im Katalog.`;
+          refreshCatalog();
+        } catch (error) {
+          notice.textContent = error.message;
+          add.disabled = false;
+        }
+      } });
+      const notice = el('p', { class: 'sheet-error library-error', role: 'status' });
+      return el('li', {}, el('strong', { text: item.title }),
+        el('p', { class: 'tile-meta', text: [item.composer, item.catalogue, item.edition, item.license].filter(Boolean).join(' · ') }),
+        el('div', { class: 'library-actions' }, link(item.sheetUrl, 'Notenblatt (PDF)'), link(item.sourceUrl, 'Quelle'), add), notice);
+    }
+    input.addEventListener('input', () => {
+      active?.abort();
+      active = null;
+      submit.disabled = false;
+      results.hidden = true;
+      items.replaceChildren();
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      active?.abort();
+      const request = active = new AbortController();
+      results.hidden = false;
+      message.textContent = 'Suche in Mutopia …';
+      items.replaceChildren();
+      submit.disabled = true;
+      try {
+        const found = await api(`library?q=${encodeURIComponent(input.value.trim())}`, { signal: request.signal });
+        if (active !== request) return;
+        message.textContent = found.length ? 'Gemeinfreie Klavierfassungen aus Mutopia' : 'Keine passende gemeinfreie Klavierfassung gefunden.';
+        items.replaceChildren(...found.map(result));
+      } catch (error) {
+        if (active === request) message.textContent = error.message;
+      } finally {
+        if (active === request) { active = null; submit.disabled = false; }
+      }
+    });
+    return { form, results };
+  }
+
   function buildCatalog() {
     const uploadInput = el('input', { type: 'file', multiple: true, hidden: true,
       accept: '.mid,.midi,.mp3,.wav,.ogg,.m4a,.aac,audio/midi' });
     const upload = el('button', { class: 'primary', type: 'button', text: 'Hochladen', onclick: () => uploadInput.click() });
+    const library = librarySearch();
     const logout = el('button', { class: 'subtle', type: 'button', text: 'Abmelden', onclick: async () => {
       try { await api('logout', { method: 'POST' }); } catch { /* reload anyway */ }
       location.reload();
     } });
     const actions = el('div', { class: 'screen-actions' },
-      upload,
+      upload, library.form,
       el('button', { class: 'subtle', type: 'button', text: 'Übestatistik', onclick: showJournal }),
       el('button', { class: 'subtle', type: 'button', text: 'Feedback', onclick: showFeedback }),
       session.role === 'admin' ? el('button', { class: 'subtle', type: 'button', text: 'Verwaltung', onclick: showAdmin }) : null,
@@ -182,7 +240,7 @@
           el('span', { class: 'hosted-version', text: gateVersion.textContent })),
         el('span', { class: 'account', text: `Angemeldet als ${session.username}${session.role === 'admin' ? ' · Admin' : ''}` })),
       el('div', { class: 'screen-head' }, catalogHeading, actions),
-      uploadInput, status, journalStatus, resumeGrid,
+      uploadInput, library.results, status, journalStatus, resumeGrid,
       el('h3', { text: 'Zuletzt gespielt' }), recentGrid, recentEmpty,
       el('h3', { text: 'Katalog' }), tileGrid, tilesEmpty,
       el('p', { class: 'privacy', text: 'Katalogdateien sind für alle angemeldeten Nutzer sichtbar. MIDI-Übungsdaten bleiben auf diesem Server und sind in der App nur für dein Konto sichtbar.' }));
@@ -242,7 +300,7 @@
       el('span', { class: 'tile-top' },
         el('span', { class: 'tile-name', text: item.name }),
         el('span', { class: 'badge', text: isMidi ? 'MIDI' : 'Audio' })),
-      el('span', { class: 'tile-meta', text: meta }));
+      el('span', { class: 'tile-meta', text: item.source ? `${meta} · ${item.source.provider}` : meta }));
     const node = el('div', { class: 'tile', 'data-id': item.id }, action,
       item.canDelete && !at ? el('button', { class: 'subtle danger tile-delete', type: 'button', text: 'Löschen',
         onclick: async () => {
