@@ -39,14 +39,14 @@ async function open(t, notes, width = 1280, context) {
   t.after(() => assert.deepEqual(errors, []));
   await page.addInitScript(() => {
     const inputs = new Map(['A', 'B'].map(id => [id, { id, name: `Port ${id}`, state: 'connected' }]));
+    navigator.permissions.query = async () => ({ state: 'granted' });
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ inputs }) });
     window.stroke = (port, ...data) => inputs.get(port).onmidimessage({ data: Uint8Array.from(data) });
   });
   await page.goto(pathToFileURL(process.env.PIANO_TEST_HTML || path.resolve(__dirname, '../dist/index.html')).href);
   await page.locator('#file').setInputFiles({ name: 'Synthetic.mid', mimeType: 'audio/midi', buffer: fixture(notes) });
   await page.locator('#piece-title').filter({ hasText: 'Synthetic' }).waitFor();
-  await page.locator('#midi').click();
-  await page.locator('#midi-label').filter({ hasText: 'MIDI-Eingänge verbunden' }).waitFor();
+  await page.locator('#midi-box').waitFor();
   // Freeze time after loading, then deliver exact, deterministic RAF timestamps.
   const time = new Date('2026-01-01T00:00:00Z');
   await page.clock.install({ time });
@@ -58,6 +58,150 @@ const stroke = (page, port, ...data) => page.evaluate(args => window.stroke(...a
 const down = (page, pitch, port = 'A', channel = 0) => stroke(page, port, 0x90 + channel, pitch, 72);
 const up = (page, pitch, port = 'A', channel = 0) => stroke(page, port, 0x80 + channel, pitch, 0);
 const count = page => page.locator('#count').textContent();
+
+async function openMidiStatus(t, permission, width = 390) {
+  const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(2500);
+  t.after(() => page.close());
+  await page.addInitScript(permission => {
+    const port = (id, name) => ({ id, name, state: 'connected' });
+    const through = port('through', 'Through Port 0');
+    const piano = port('piano', 'MIDI bridge');
+    const other = port('other', 'Virtual MIDI');
+    const access = { inputs: new Map(permission === 'granted' ? [[through.id, through]] : []) };
+    const byId = { through, piano, other };
+    window.midiRequests = [];
+    navigator.permissions.query = async ({ name }) => {
+      if (name !== 'midi' || permission === 'unknown') throw new TypeError('Unknown permission');
+      return { state: permission };
+    };
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async options => {
+      window.midiRequests.push(options);
+      if (permission === 'prompt' && window.midiRequests.length === 1) throw new DOMException('Denied', 'NotAllowedError');
+      return access;
+    } });
+    window.stroke = (id, ...data) => access.inputs.get(id).onmidimessage({ data: Uint8Array.from(data) });
+    window.inventory = (...ports) => {
+      for (const id of ports) access.inputs.set(id, byId[id]);
+      for (const [id, input] of access.inputs) input.state = ports.includes(id) ? 'connected' : 'disconnected';
+      access.onstatechange();
+    };
+  }, permission);
+  await page.goto(pathToFileURL(process.env.PIANO_TEST_HTML || path.resolve(__dirname, '../dist/index.html')).href);
+  return page;
+}
+
+test('granted MIDI listens automatically and the first played note confirms the connection', async t => {
+  const page = await openMidiStatus(t, 'granted');
+  const label = page.locator('#midi-label');
+  const picker = page.locator('#midi-picker');
+  const help = page.locator('#midi-help');
+  await page.locator('#midi-box').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.midiRequests), [{ sysex: false }]);
+  assert.equal(await page.getByRole('button', { name: 'Klavier freigeben' }).count(), 0);
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'a system port alone is not a piano');
+  assert.match(await help.textContent(), /Spiel eine Taste/);
+  await page.locator('#test-box summary').tap();
+  await page.locator('#test-keys button').first().press('Enter');
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'demo keys do not verify MIDI');
+
+  await page.locator('#file').setInputFiles({ name: 'Synthetic.mid', mimeType: 'audio/midi', buffer: fixture([[0, 60], [48, 62]]) });
+  await page.locator('#piece-title').filter({ hasText: 'Synthetic' }).waitFor();
+  await page.evaluate(() => window.inventory('through', 'piano', 'other'));
+  await stroke(page, 'piano', 0xf8);
+  await stroke(page, 'piano', 0xb0, 64, 127);
+  await up(page, 60, 'piano');
+  await stroke(page, 'piano', 0x90, 60, 0);
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'ports, clock, pedal and releases do not verify MIDI');
+  await down(page, 60, 'piano');
+  assert.equal(await label.textContent(), 'Verbunden');
+  assert.equal(await help.isVisible(), false);
+  assert.equal(await count(page), '1 / 2', 'the confirming note also counts in practice');
+  await up(page, 60, 'piano');
+
+  await page.locator('#midi-box summary').tap();
+  await picker.selectOption('other');
+  await down(page, 62, 'piano');
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'an excluded input cannot verify the selected one');
+  assert.equal(await count(page), '1 / 2');
+  await picker.selectOption('piano');
+  assert.equal(await label.textContent(), 'Verbunden', 'the previously verified input is still present');
+  await page.evaluate(() => window.inventory('through', 'other'));
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'system ports do not hide the loss of the piano');
+  await page.evaluate(() => window.inventory('through', 'piano', 'other'));
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'the reappearing input must deliver a new note');
+  await down(page, 62, 'piano');
+  assert.equal(await label.textContent(), 'Verbunden');
+  assert.equal(await count(page), '2 / 2');
+});
+
+for (const [first, second] of [['piano', 'other'], ['other', 'piano']]) test(`mirrored MIDI needs a fresh note after unplugging (${first} first)`, async t => {
+  const page = await openMidiStatus(t, 'granted');
+  const label = page.locator('#midi-label');
+  await page.locator('#midi-box').waitFor();
+  await page.locator('#file').setInputFiles({ name: 'Synthetic.mid', mimeType: 'audio/midi', buffer: fixture([[0, 60], [48, 60]]) });
+  await page.locator('#piece-title').filter({ hasText: 'Synthetic' }).waitFor();
+  const time = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+
+  await page.evaluate(() => window.inventory('piano', 'other'));
+  await down(page, 60, first);
+  await down(page, 60, second, 1);
+  assert.equal(await label.textContent(), 'Verbunden');
+  assert.equal(await count(page), '1 / 2', 'the mirrored first note counts once');
+  assert.match(await page.locator('#last').textContent(), /Kanal 1 · angenommen/);
+  await up(page, 60, second, 1);
+  await up(page, 60, first);
+
+  await page.evaluate(() => window.inventory('piano', 'other', 'through'));
+  assert.equal(await label.textContent(), 'Verbunden', 'adding an unconfirmed port preserves confirmation');
+  await page.evaluate(() => window.inventory('piano', 'other'));
+  assert.equal(await label.textContent(), 'Verbunden', 'removing an unconfirmed port preserves confirmation');
+
+  await page.evaluate(() => window.inventory('other'));
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'the silent mirror cannot keep the connection confirmed');
+  await page.evaluate(() => window.inventory('piano', 'other'));
+  assert.equal(await label.textContent(), 'Nicht verbunden', 'reconnecting alone does not confirm the connection');
+  assert.equal(await count(page), '1 / 2');
+  await down(page, 60, first);
+  assert.equal(await label.textContent(), 'Verbunden');
+  assert.equal(await count(page), '2 / 2');
+});
+
+for (const permission of ['prompt', 'unknown']) test(`MIDI waits for a user action when permission is ${permission}`, async t => {
+  const page = await openMidiStatus(t, permission, 320);
+  const enable = page.getByRole('button', { name: 'Klavier freigeben' });
+  await enable.waitFor();
+  const { button, text, width, height } = await enable.evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return {
+      button: element.getBoundingClientRect().toJSON(), text: range.getBoundingClientRect().toJSON(),
+      width: document.documentElement.clientWidth, height: document.documentElement.clientHeight,
+    };
+  });
+  assert.equal(width, 320);
+  assert.ok(button.left >= 0 && button.top >= 0 && button.right <= width && button.bottom <= height,
+    'the MIDI permission button is inside the viewport');
+  assert.ok(text.width > 0 && text.left >= button.left && text.top >= button.top &&
+    text.right <= button.right && text.bottom <= button.bottom,
+    `the MIDI permission label must fit its button (text right: ${text.right}, button right: ${button.right})`);
+  assert.deepEqual(await page.evaluate(() => window.midiRequests), []);
+  await enable.tap();
+  if (permission === 'prompt') {
+    await page.getByText('Der Browser hat MIDI nicht freigegeben.', { exact: false }).waitFor();
+    assert.ok(await enable.isEnabled());
+    await enable.tap();
+  }
+  await enable.waitFor({ state: 'hidden' });
+  assert.match(await page.locator('#midi-help').textContent(), /USB oder Bluetooth-MIDI/);
+  await page.evaluate(() => window.inventory('piano'));
+  await down(page, 60, 'piano');
+  assert.equal(await page.locator('#midi-label').textContent(), 'Verbunden');
+  assert.equal(await page.evaluate(() => window.midiRequests.length), permission === 'prompt' ? 2 : 1);
+});
+
 const bar = page => page.locator('#bar-slider').inputValue();
 const scroll = page => page.locator('.stream-pan').evaluate(node => node.scrollLeft);
 const held = (page, pitch) => page.locator(`#keyboard [data-pitch="${pitch}"].is-down`).count();

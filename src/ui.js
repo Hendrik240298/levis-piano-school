@@ -21,6 +21,7 @@
   const testKeys = new Map([['q', 48], ['w', 55], ['a', 60], ['s', 62], ['d', 64], ['f', 65], ['g', 67]]);
   const blackKeys = new Set([1, 3, 6, 8, 10]);
   const ports = new Map(), testHeld = new Map(), keys = new Map(), keyDigits = new Map();
+  const confirmedMidi = new Set();
   const midiNotes = new Piano.MidiNotes();
   let midiChoice = 'all';
   const elScore = $('score');
@@ -45,7 +46,7 @@
   const EARLY_WINDOW_MS = 70;
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
   let waitTime = 0, waitRound = 0;
-  let midiAccess = null, connecting = false;
+  let midiAccess = null, midiPrepared = false, connecting = false;
   let lastKeys = '', lastCue = '';
   let lastMidiSignal = '';
   const target = () => practice.steps[practice.position];
@@ -683,6 +684,7 @@
     paint();
     paintProfile();
     if (chosenProfile().fingering) setFingering(true, true);
+    prepareMidi();
   }
 
   function cancelTravel() {
@@ -752,11 +754,19 @@
     // Web MIDI can deliver the same hardware message to several open tabs.
     if (fromMidi && (document.hidden || !document.hasFocus()
       || (midiChoice !== 'all' && source !== `midi:${midiChoice}`))) return;
+    const kind = data[0] & 0xf0, channel = data[0] & 15;
+    const attack = kind === 0x90 && data[2] > 0;
+    if (fromMidi && attack) {
+      const id = source.slice('midi:'.length);
+      if (!confirmedMidi.has(id)) {
+        confirmedMidi.add(id);
+        paintMidiConnection();
+      }
+    }
     const now = performance.now();
     const events = fromMidi ? midiNotes.route(data, source, now) : [{ data, source }];
     if (!events.length) return;
     trackPan();
-    const kind = data[0] & 0xf0, channel = data[0] & 15;
     let result = null;
     const matched = hosted && fromMidi ? new Map() : null;
     if (mode === 'wait' && canMatch()) {
@@ -783,14 +793,14 @@
     }
     const expected = mode === 'wait' && canMatch() ? target().pitches : [];
     const diag = Piano.midiDiagnostic(data, channel, expected, hand === 'both' ? ['left', 'right'] : [hand]);
-    if (kind === 0x90 && data[2] > 0) {
+    if (attack) {
       if (mode !== 'wait' || picking || panning) diag.reason = 'empfangen';
       else if (result === 'advance' || result === 'done') diag.reason = 'angenommen';
       else if (result === 'wrong') diag.reason = 'nicht erwartet';
       else if (result === 'early') diag.reason = buffered ? 'erkannt · wartet auf den Einsatz' : 'noch zu früh';
       else if (result === 'waiting' && diag.reason === 'erkannt') diag.reason = 'erkannt · Anschlag noch nicht vollständig';
     }
-    if (kind === 0x90 && data[2] > 0) last = `${diag.label} · ${diag.reason}`;
+    if (attack) last = `${diag.label} · ${diag.reason}`;
     paint();
   }
 
@@ -1244,12 +1254,19 @@
     } finally { if (generation === importing) $('choose').disabled = false; }
   });
 
-  function midiState(state, label, help = '') {
-    $('midi').dataset.state = state;
-    $('midi-label').textContent = label;
-    $('midi').title = label;
-    $('midi-help').hidden = !help;
-    $('midi-help').textContent = help;
+  function midiState(verified, hint = '', offerAccess = false) {
+    $('midi-status').dataset.state = verified ? 'connected' : 'idle';
+    $('midi-status').hidden = offerAccess;
+    text($('midi-label'), verified ? 'Verbunden' : 'Nicht verbunden');
+    $('midi').hidden = !offerAccess;
+    text($('midi-help'), hint);
+    $('midi-help').hidden = !hint;
+  }
+  function paintMidiConnection() {
+    const verified = midiChoice === 'all' ? confirmedMidi.size > 0 : confirmedMidi.has(midiChoice);
+    midiState(verified, verified ? '' : ports.size
+      ? 'Spiel eine Taste am Klavier.'
+      : 'Schließ dein Klavier per USB oder Bluetooth-MIDI an.');
   }
   function refreshMidiInputs() {
     const list = [...ports.values()];
@@ -1263,9 +1280,9 @@
       }
     }
     const picker = $('midi-picker');
+    paintMidiConnection();
     if (!list.length) {
       $('midi-box').hidden = true;
-      midiState('idle', 'Kein Keyboard', 'Schließ dein Keyboard per USB an und tippe erneut auf diese Schaltfläche.');
       return;
     }
     const options = [new Option(`Alle Eingänge (${list.length})`, 'all'),
@@ -1274,10 +1291,6 @@
     picker.value = midiChoice;
     $('midi-box').hidden = false;
     $('midi-detail').textContent = list.map((port, i) => `${i + 1}. ${port.name || 'Unbenannt'}${port.manufacturer ? ' – ' + port.manufacturer : ''}${port.state ? ` (${port.state})` : ''}`).join(' · ');
-    const chosen = midiChoice === 'all' ? null : ports.get(midiChoice);
-    if (chosen) midiState('connected', `${chosen.name || 'Keyboard'} verbunden`);
-    else if (list.length === 1) midiState('connected', `${list[0].name || 'Keyboard'} verbunden`);
-    else midiState('connected', `${list.length} MIDI-Eingänge verbunden`);
   }
   function syncInputs() {
     const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));
@@ -1285,6 +1298,8 @@
     for (const [id, port] of ports) if (inputs.get(id) !== port) {
       port.onmidimessage = null;
       ports.delete(id);
+      // Remaining ports may be silent mirrors of the same unplugged piano.
+      if (confirmedMidi.has(id)) confirmedMidi.clear();
       removed = true;
     }
     if (removed) {
@@ -1296,8 +1311,10 @@
       }
     }
     for (const [id, port] of inputs) if (!ports.has(id)) {
-      port.onmidimessage = event => receive(event.data, `midi:${id}`);
       ports.set(id, port);
+      port.onmidimessage = event => {
+        if (ports.get(id) === port && port.state !== 'disconnected') receive(event.data, `midi:${id}`);
+      };
     }
     refreshMidiInputs();
   }
@@ -1310,25 +1327,39 @@
     refreshMidiInputs();
     if (practiceActive()) paint();
   });
-  $('midi').addEventListener('click', async () => {
-    if (connecting) return;
-    if (typeof navigator.requestMIDIAccess !== 'function') {
-      midiState('unavailable', 'Web MIDI nicht verfügbar', 'Auf dem iPad: Öffne die Adresse in MIDIWeb Browser statt in Safari. Tempo und Loop funktionieren auch ohne angeschlossenes Keyboard.');
-      return;
-    }
+  async function connectMidi() {
+    if (midiAccess || connecting) return;
     connecting = true;
     $('midi').disabled = true;
     try {
-      midiAccess ??= await navigator.requestMIDIAccess({ sysex: false });
+      midiAccess = await navigator.requestMIDIAccess({ sysex: false });
       midiAccess.onstatechange = syncInputs;
       syncInputs();
     } catch (error) {
+      midiAccess = null;
       const hint = error.name === 'NotAllowedError' || error.name === 'SecurityError'
-        ? 'Der Browser hat MIDI nicht freigegeben. Prüfe die Berechtigungen oder öffne die Seite in MIDIWeb Browser.'
-        : 'Keyboard nicht erreichbar. Prüfe die USB-Verbindung und versuch es erneut.';
-      midiState('unavailable', 'MIDI nicht verbunden', hint);
+        ? 'Der Browser hat MIDI nicht freigegeben. Prüfe die Website-Berechtigungen.'
+        : 'Der Browser konnte MIDI nicht öffnen. Prüfe die Verbindung und versuch es erneut.';
+      midiState(false, hint, true);
     } finally { connecting = false; $('midi').disabled = false; }
-  });
+  }
+  async function prepareMidi() {
+    if (midiPrepared) return;
+    midiPrepared = true;
+    if (typeof navigator.requestMIDIAccess !== 'function') {
+      midiState(false, window.isSecureContext
+        ? 'Dieser Browser unterstützt kein MIDI. Auf dem iPhone oder iPad kannst du die App in MIDIWeb Browser öffnen.'
+        : 'Öffne die App über HTTPS, damit der Browser auf dein Klavier zugreifen kann.');
+      return;
+    }
+    let permission;
+    try { permission = await navigator.permissions?.query({ name: 'midi', sysex: false }); }
+    catch { /* Some MIDI browser apps cannot report the permission. */ }
+    // Never open a surprise permission prompt on page load.
+    if (permission?.state === 'granted') connectMidi();
+    else midiState(false, '', true);
+  }
+  $('midi').addEventListener('click', connectMidi);
 
   const keyButtons = new Map();
   function testKey(pitch, source, down) {

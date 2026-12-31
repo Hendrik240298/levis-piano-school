@@ -33,7 +33,8 @@
         <button id="choose" class="primary" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>MIDI öffnen</button>
         <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
       </div>
-      <button class="midi" id="midi" type="button"><span class="dot" aria-hidden="true"></span><span id="midi-label">MIDI verbinden</span></button>
+      <span class="midi" id="midi-status" role="status" aria-label="Klavierverbindung"><span class="dot" aria-hidden="true"></span><span id="midi-label">Nicht verbunden</span></span>
+      <button id="midi" class="midi midi-enable" type="button" hidden>Klavier freigeben</button>
       <button id="collapse" class="icon bar-toggle" type="button" aria-expanded="true" aria-controls="drawer" aria-label="Bedienfeld einklappen" title="Bedienfeld einklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 12 5-5 5 5"/></svg></button>
     </div>
     <p id="midi-help" class="banner" role="status" hidden></p>

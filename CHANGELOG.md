@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.1 – 2026-12-31
+
+- **Klavierverbindung:** Bei bereits erteilter Browser-Freigabe hört das Übepult automatisch auf das Klavier. Andernfalls erscheint **Klavier freigeben**.
+- **Verbunden** erscheint erst, wenn eine Note am Übepult ankommt. Der erste Anschlag zählt fürs Üben. Portnamen und Eingangsauswahl bleiben im Bedienfeld unter **MIDI-Eingang**; virtuelle Eingänge allein gelten nicht als verbunden.
+- Meldet der Browser, dass der bestätigte Eingang weg ist, springt die Anzeige zurück. Nach dem Wiederanschließen bestätigt erst die nächste Note die Verbindung.
+
 ## 1.10.0 – 2026-12-30
 
 - **Profil 1–3:** Übemodus, Tempo, Notenansicht, Fingersatz-Anzeige und Aufteilung des Übepults als persönliche Einstellungen speichern. Alle drei starten gleich. Änderungen überschreiben ein Profil erst mit **Profil speichern**.

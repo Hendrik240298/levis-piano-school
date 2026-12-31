@@ -16,8 +16,8 @@
 /* Practice view: one fixed screen, no page scroll. */
 .app{height:100dvh;display:flex;flex-direction:column;overflow-x:hidden;overflow-y:auto;position:relative;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .brand{display:flex;align-items:center;gap:10px;font:1.32rem/1 var(--serif);white-space:nowrap}.brand svg{width:34px;height:34px;color:var(--green)}.brand small,.pages span,.count,.privacy,.drawer-version{font-family:var(--mono)}.brand small{margin-left:7px;color:var(--muted);font-size:.64rem;letter-spacing:.075em;text-transform:uppercase}
-.bar{display:flex;align-items:center;gap:8px;padding:5px clamp(10px,2.4vw,25px);border-bottom:1px solid var(--line);background:var(--ground);flex:none}.bar-title{order:2;min-width:0;flex:1 1 auto}.bar-title h1{font:600 1.02rem/1.25 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;letter-spacing:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar-title .piece-meta{margin:0;color:var(--muted);font-size:.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar-slot{order:1;display:contents}.files{order:1;display:flex;align-items:center;gap:6px;flex-shrink:0}#midi{order:3}.bar-toggle{order:4}
-.midi{min-height:40px;border:1px solid #c8cdbf;background:transparent;border-radius:7px;padding:0 12px;display:flex;align-items:center;gap:8px;font-size:.81rem;font-weight:600;max-width:min(40vw,300px)}#midi-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.midi:hover,.subtle:hover,.icon:not(:disabled):hover{background:#e8e9df}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#777d71;flex:none}.midi[data-state=connected] .dot{background:var(--green)}.midi[data-state=connected]{background:var(--tint);border-color:#b9c9b8}
+.bar{display:flex;align-items:center;gap:8px;padding:5px clamp(10px,2.4vw,25px);border-bottom:1px solid var(--line);background:var(--ground);flex:none}.bar-title{order:2;min-width:0;flex:1 1 auto}.bar-title h1{font:600 1.02rem/1.25 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;letter-spacing:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar-title .piece-meta{margin:0;color:var(--muted);font-size:.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar-slot{order:1;display:contents}.files{order:1;display:flex;align-items:center;gap:6px;flex-shrink:0}.bar-toggle{order:4}
+.midi{order:3;display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;font-size:.81rem;font-weight:600;white-space:nowrap;color:var(--muted)}.midi-enable{min-height:40px;background:transparent;border:1px solid #c8cdbf;color:var(--ink)}.midi-enable:hover,.subtle:hover,.icon:not(:disabled):hover{background:#e8e9df}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#777d71;flex:none}.midi[data-state=connected] .dot{background:var(--green)}.midi[data-state=connected]{color:var(--ink);background:var(--tint)}
 .primary,.subtle{padding:0 12px;min-height:40px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;font-size:.86rem;font-weight:600}.primary{background:#284735;color:#fffdf7;border:1px solid #284735}.primary:hover{background:#3a5a46}.subtle{background:transparent;border:1px solid transparent;color:var(--muted)}
 .banner{padding:9px 13px;background:#e7ebe0;border:1px solid var(--line);border-radius:0;margin:8px clamp(10px,2.4vw,25px) 0;font-size:.86rem}.error{color:var(--wrong);background:#f8ebe6;border-color:#e4cec7}
 .icon{width:44px;height:44px;display:grid;place-items:center;border:1px solid transparent;border-radius:6px;background:transparent}
@@ -50,7 +50,7 @@
    joins it only in Tempo mode while the chrome is collapsed. */
 .app:not(.collapsed) #play-mini{display:none}.play-mini.running{color:var(--green);background:var(--tint)}
 .locator{flex:none;position:relative;display:flex;align-items:center;gap:8px;padding:4px clamp(10px,2.4vw,25px);border-top:1px solid #e0e1d6;background:var(--paper);color:var(--muted);font:.75rem var(--mono)}.locator progress{appearance:none;position:absolute;top:0;left:0;right:0;display:block;width:100%;height:3px;border:0;border-radius:0;background:transparent;color:var(--green)}.locator progress::-webkit-progress-bar{background:transparent}.locator progress::-webkit-progress-value{background:var(--green)}.locator progress::-moz-progress-bar{background:var(--green)}.locator input[type=range]{flex:1;min-width:30px;accent-color:var(--green);height:44px;cursor:pointer;margin:0 min(1vw,12px) 0 0}.locator input[type=number]{background:var(--paper);border:1px solid var(--line);border-radius:5px;width:3.85rem;min-height:44px;padding:4px 5px;color:var(--ink);font:1rem var(--mono);text-align:center;appearance:textfield}.locator input[type=number]::-webkit-inner-spin-button,.locator input[type=number]::-webkit-outer-spin-button{appearance:none}.locator span{white-space:nowrap}.locator input:focus-visible{outline:2px solid var(--green);outline-offset:1px}.locator .pages{display:flex;align-items:center;gap:2px;flex:none}.locator .pages span{min-width:52px}.locator .pages[hidden]{display:none}.locator .icon{width:40px;height:40px}.count{font-size:.74rem;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}.locator[data-state=wrong] .count{color:var(--wrong)}.locator[data-state=done] .count{color:var(--green)}
-@media(max-width:620px){.bar{flex-wrap:wrap;row-gap:2px;padding-inline:8px}.bar-title{order:0;flex-basis:100%}.bar .midi{margin-left:auto}.bar-title h1{font-size:.94rem}.midi{max-width:36vw}.files{gap:4px}.files .subtle{padding-inline:6px;font-size:.72rem}.files .primary{padding-inline:7px}.tools{padding:5px 8px;column-gap:5px;gap:6px}.modes button,.hands button{padding:0 8px;min-height:40px}.play,.loop{min-width:0;padding:0 8px}.loop-tools{padding-inline:8px;column-gap:8px}.views-row{padding-inline:8px;gap:8px}.drawer-status{padding-inline:0}.drawer-aux,.drawer-foot{padding-inline:8px}.locator{gap:6px}.locator input[type=number]{width:3.3rem}.locator .pages span{min-width:0;max-width:56px;overflow:hidden;text-overflow:ellipsis}.count{flex-basis:56px}.pane-divider{height:24px}.pane-divider .icon{height:22px}}
+@media(max-width:620px){.bar{flex-wrap:wrap;row-gap:2px;padding-inline:8px}.bar-title{order:0;flex-basis:100%}.bar .midi{margin-left:auto}.bar-title h1{font-size:.94rem}.files{gap:4px}.files .subtle{padding-inline:6px;font-size:.72rem}.files .primary{padding-inline:7px}.tools{padding:5px 8px;column-gap:5px;gap:6px}.modes button,.hands button{padding:0 8px;min-height:40px}.play,.loop{min-width:0;padding:0 8px}.loop-tools{padding-inline:8px;column-gap:8px}.views-row{padding-inline:8px;gap:8px}.drawer-status{padding-inline:0}.drawer-aux,.drawer-foot{padding-inline:8px}.locator{gap:6px}.locator input[type=number]{width:3.3rem}.locator .pages span{min-width:0;max-width:56px;overflow:hidden;text-overflow:ellipsis}.count{flex-basis:56px}.pane-divider{height:24px}.pane-divider .icon{height:22px}}
 @media(max-width:380px){.hands button{padding:0 6px}.tools .icon{width:40px}.count{flex-basis:48px}.locator .pages span{display:none}}
 dialog.sheet{margin:auto;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);width:min(92vw,440px);max-height:86vh;padding:0;box-shadow:0 24px 60px rgba(20 30 15/.35)}dialog.sheet.wide{width:min(94vw,620px)}dialog.sheet::backdrop{background:rgba(37 44 35,.45)}.sheet-inner{padding:20px 22px 16px;display:flex;flex-direction:column;gap:10px;overflow:auto;max-height:86vh}.sheet h2{font:600 1.2rem var(--serif);margin:0}.sheet-intro{margin:0;color:var(--muted);font-size:.86rem}.sheet-form{display:flex;flex-direction:column;gap:6px;margin:0}.sheet-form label{font-size:.74rem;font-weight:650;color:var(--muted);margin-top:6px}.sheet-form input,.sheet-form textarea{min-height:44px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);padding:10px 11px;font:inherit;width:100%}.sheet-form input:focus-visible,.sheet-form textarea:focus-visible{outline:2px solid var(--green);outline-offset:1px}.sheet-form textarea{resize:vertical;min-height:110px}.sheet-error{margin:0;color:var(--wrong);font-size:.85rem}.sheet-status{margin:0;color:var(--green);font-size:.82rem;min-height:1.2em;overflow-wrap:anywhere}.linklike{background:none;border:none;padding:0;color:var(--green);text-decoration:underline;font-size:.82rem;align-self:flex-start;cursor:pointer}.danger{color:var(--wrong)}.catalogue{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}.catalogue li{border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:#fbfaf3}.catalogue-item{display:flex;justify-content:space-between;gap:10px;align-items:center}.catalogue-name{min-width:0;display:flex;align-items:center;gap:8px}.catalogue-name strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.badge{flex:none;font:.62rem/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--green);background:var(--tint);border-radius:4px;padding:3px 5px}.catalogue-actions{display:flex;gap:6px;flex:none}.catalogue-actions .subtle{min-height:38px;padding-inline:9px;font-size:.8rem}.catalogue-meta{margin:5px 0 0;color:var(--muted);font-size:.76rem}.catalogue audio{width:100%;margin-top:8px}.sheet details{border-top:1px solid var(--line);padding-top:8px}.sheet details summary{cursor:pointer;font-weight:650;font-size:.85rem;color:var(--green)}.admin-rows{display:flex;flex-direction:column;gap:6px;margin-top:6px}.key-row{display:flex;gap:6px;align-items:center}.key-row input{flex:1;min-width:0;min-height:40px;font-family:var(--mono);font-size:.82rem;border:1px solid var(--line);border-radius:5px;padding:8px;color:var(--ink);background:var(--paper)}.admin-row{display:flex;justify-content:space-between;gap:6px;align-items:center;font-size:.84rem}.admin-row .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.admin-row .subtle{min-height:36px;padding-inline:8px;font-size:.78rem}
 .gate{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--ground)}.gate-card{width:min(92vw,400px);background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:24px 24px 20px;display:flex;flex-direction:column;gap:7px;box-shadow:0 24px 60px rgba(20 30 15/.18)}.gate-brand{display:flex;align-items:center;gap:9px;font:600 1.02rem var(--serif);color:var(--green)}.gate-brand svg{width:26px;height:26px}.gate-card h2{font:600 1.28rem var(--serif);margin:5px 0 0}.gate-card .sheet-intro{margin:0}.gate-card form{display:flex;flex-direction:column;gap:5px}.gate-card label{font-size:.74rem;font-weight:650;color:var(--muted);margin-top:7px}.gate-card input{min-height:44px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);padding:10px 11px;font:inherit;width:100%}.gate-card input:focus-visible{outline:2px solid var(--green);outline-offset:1px}.gate-card button[type=submit]{margin-top:10px}.screen{min-height:100dvh;padding:22px clamp(16px,4vw,48px) 32px;max-width:1184px;margin:auto;display:flex;flex-direction:column;gap:4px}.screen-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:13px;margin-bottom:6px}.screen-top .brand{font:1.16rem/1 var(--serif)}.screen-top .brand svg{width:27px;height:27px}.account{font-family:var(--mono);font-size:.7rem;color:var(--muted)}.screen-head{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-top:6px}.screen-head h2{font:600 clamp(1.9rem,4.5vw,2.7rem)/1.05 var(--serif);letter-spacing:-.035em;margin:0}.screen-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.screen h3{font:650 .72rem var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--green);margin:18px 0 0}.screen-status{margin:4px 0 0;color:var(--green);font-size:.82rem;min-height:1.2em;overflow-wrap:anywhere}.tile-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:12px;margin-top:8px}.tile{border:1px solid var(--line);border-radius:10px;background:var(--paper);display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:1fr auto}.tile:hover{background:#f4f6ee}.tile-action{grid-column:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:6px;padding:13px 15px;border:0;border-radius:9px;background:transparent;text-align:left}.tile-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.tile-name{font:600 .95rem -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}.tile-meta{color:var(--muted);font-size:.74rem;margin:0}.tile audio{grid-column:1/-1;width:calc(100% - 30px);margin:0 15px 13px}.tile .tile-delete{align-self:start;margin:7px 8px 0 0;font-size:.72rem;min-height:44px;padding-inline:7px}.tiles-empty{color:var(--muted);font-size:.85rem;margin:8px 0 0}.screen .privacy{font-family:var(--mono);font-size:.68rem;color:var(--muted);margin-top:22px}
@@ -71,7 +71,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.10.0</small>
+    <small class="hosted-version" id="hosted-version">v1.10.1</small>
   </div>
 </section>
 <main class="app">
@@ -87,7 +87,8 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
         <button id="choose" class="primary" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>MIDI öffnen</button>
         <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
       </div>
-      <button class="midi" id="midi" type="button"><span class="dot" aria-hidden="true"></span><span id="midi-label">MIDI verbinden</span></button>
+      <span class="midi" id="midi-status" role="status" aria-label="Klavierverbindung"><span class="dot" aria-hidden="true"></span><span id="midi-label">Nicht verbunden</span></span>
+      <button id="midi" class="midi midi-enable" type="button" hidden>Klavier freigeben</button>
       <button id="collapse" class="icon bar-toggle" type="button" aria-expanded="true" aria-controls="drawer" aria-label="Bedienfeld einklappen" title="Bedienfeld einklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 12 5-5 5 5"/></svg></button>
     </div>
     <p id="midi-help" class="banner" role="status" hidden></p>
@@ -161,7 +162,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
           <select id="midi-picker"></select>
         </details>
       </div>
-      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.10.0</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
+      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v1.10.1</small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
@@ -1237,6 +1238,7 @@ globalThis.ReferenceAudio = (() => {
   const testKeys = new Map([['q', 48], ['w', 55], ['a', 60], ['s', 62], ['d', 64], ['f', 65], ['g', 67]]);
   const blackKeys = new Set([1, 3, 6, 8, 10]);
   const ports = new Map(), testHeld = new Map(), keys = new Map(), keyDigits = new Map();
+  const confirmedMidi = new Set();
   const midiNotes = new Piano.MidiNotes();
   let midiChoice = 'all';
   const elScore = $('score');
@@ -1261,7 +1263,7 @@ globalThis.ReferenceAudio = (() => {
   const EARLY_WINDOW_MS = 70;
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
   let waitTime = 0, waitRound = 0;
-  let midiAccess = null, connecting = false;
+  let midiAccess = null, midiPrepared = false, connecting = false;
   let lastKeys = '', lastCue = '';
   let lastMidiSignal = '';
   const target = () => practice.steps[practice.position];
@@ -1899,6 +1901,7 @@ globalThis.ReferenceAudio = (() => {
     paint();
     paintProfile();
     if (chosenProfile().fingering) setFingering(true, true);
+    prepareMidi();
   }
 
   function cancelTravel() {
@@ -1968,11 +1971,19 @@ globalThis.ReferenceAudio = (() => {
     // Web MIDI can deliver the same hardware message to several open tabs.
     if (fromMidi && (document.hidden || !document.hasFocus()
       || (midiChoice !== 'all' && source !== `midi:${midiChoice}`))) return;
+    const kind = data[0] & 0xf0, channel = data[0] & 15;
+    const attack = kind === 0x90 && data[2] > 0;
+    if (fromMidi && attack) {
+      const id = source.slice('midi:'.length);
+      if (!confirmedMidi.has(id)) {
+        confirmedMidi.add(id);
+        paintMidiConnection();
+      }
+    }
     const now = performance.now();
     const events = fromMidi ? midiNotes.route(data, source, now) : [{ data, source }];
     if (!events.length) return;
     trackPan();
-    const kind = data[0] & 0xf0, channel = data[0] & 15;
     let result = null;
     const matched = hosted && fromMidi ? new Map() : null;
     if (mode === 'wait' && canMatch()) {
@@ -1999,14 +2010,14 @@ globalThis.ReferenceAudio = (() => {
     }
     const expected = mode === 'wait' && canMatch() ? target().pitches : [];
     const diag = Piano.midiDiagnostic(data, channel, expected, hand === 'both' ? ['left', 'right'] : [hand]);
-    if (kind === 0x90 && data[2] > 0) {
+    if (attack) {
       if (mode !== 'wait' || picking || panning) diag.reason = 'empfangen';
       else if (result === 'advance' || result === 'done') diag.reason = 'angenommen';
       else if (result === 'wrong') diag.reason = 'nicht erwartet';
       else if (result === 'early') diag.reason = buffered ? 'erkannt · wartet auf den Einsatz' : 'noch zu früh';
       else if (result === 'waiting' && diag.reason === 'erkannt') diag.reason = 'erkannt · Anschlag noch nicht vollständig';
     }
-    if (kind === 0x90 && data[2] > 0) last = `${diag.label} · ${diag.reason}`;
+    if (attack) last = `${diag.label} · ${diag.reason}`;
     paint();
   }
 
@@ -2460,12 +2471,19 @@ globalThis.ReferenceAudio = (() => {
     } finally { if (generation === importing) $('choose').disabled = false; }
   });
 
-  function midiState(state, label, help = '') {
-    $('midi').dataset.state = state;
-    $('midi-label').textContent = label;
-    $('midi').title = label;
-    $('midi-help').hidden = !help;
-    $('midi-help').textContent = help;
+  function midiState(verified, hint = '', offerAccess = false) {
+    $('midi-status').dataset.state = verified ? 'connected' : 'idle';
+    $('midi-status').hidden = offerAccess;
+    text($('midi-label'), verified ? 'Verbunden' : 'Nicht verbunden');
+    $('midi').hidden = !offerAccess;
+    text($('midi-help'), hint);
+    $('midi-help').hidden = !hint;
+  }
+  function paintMidiConnection() {
+    const verified = midiChoice === 'all' ? confirmedMidi.size > 0 : confirmedMidi.has(midiChoice);
+    midiState(verified, verified ? '' : ports.size
+      ? 'Spiel eine Taste am Klavier.'
+      : 'Schließ dein Klavier per USB oder Bluetooth-MIDI an.');
   }
   function refreshMidiInputs() {
     const list = [...ports.values()];
@@ -2479,9 +2497,9 @@ globalThis.ReferenceAudio = (() => {
       }
     }
     const picker = $('midi-picker');
+    paintMidiConnection();
     if (!list.length) {
       $('midi-box').hidden = true;
-      midiState('idle', 'Kein Keyboard', 'Schließ dein Keyboard per USB an und tippe erneut auf diese Schaltfläche.');
       return;
     }
     const options = [new Option(`Alle Eingänge (${list.length})`, 'all'),
@@ -2490,10 +2508,6 @@ globalThis.ReferenceAudio = (() => {
     picker.value = midiChoice;
     $('midi-box').hidden = false;
     $('midi-detail').textContent = list.map((port, i) => `${i + 1}. ${port.name || 'Unbenannt'}${port.manufacturer ? ' – ' + port.manufacturer : ''}${port.state ? ` (${port.state})` : ''}`).join(' · ');
-    const chosen = midiChoice === 'all' ? null : ports.get(midiChoice);
-    if (chosen) midiState('connected', `${chosen.name || 'Keyboard'} verbunden`);
-    else if (list.length === 1) midiState('connected', `${list[0].name || 'Keyboard'} verbunden`);
-    else midiState('connected', `${list.length} MIDI-Eingänge verbunden`);
   }
   function syncInputs() {
     const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));
@@ -2501,6 +2515,8 @@ globalThis.ReferenceAudio = (() => {
     for (const [id, port] of ports) if (inputs.get(id) !== port) {
       port.onmidimessage = null;
       ports.delete(id);
+      // Remaining ports may be silent mirrors of the same unplugged piano.
+      if (confirmedMidi.has(id)) confirmedMidi.clear();
       removed = true;
     }
     if (removed) {
@@ -2512,8 +2528,10 @@ globalThis.ReferenceAudio = (() => {
       }
     }
     for (const [id, port] of inputs) if (!ports.has(id)) {
-      port.onmidimessage = event => receive(event.data, `midi:${id}`);
       ports.set(id, port);
+      port.onmidimessage = event => {
+        if (ports.get(id) === port && port.state !== 'disconnected') receive(event.data, `midi:${id}`);
+      };
     }
     refreshMidiInputs();
   }
@@ -2526,25 +2544,39 @@ globalThis.ReferenceAudio = (() => {
     refreshMidiInputs();
     if (practiceActive()) paint();
   });
-  $('midi').addEventListener('click', async () => {
-    if (connecting) return;
-    if (typeof navigator.requestMIDIAccess !== 'function') {
-      midiState('unavailable', 'Web MIDI nicht verfügbar', 'Auf dem iPad: Öffne die Adresse in MIDIWeb Browser statt in Safari. Tempo und Loop funktionieren auch ohne angeschlossenes Keyboard.');
-      return;
-    }
+  async function connectMidi() {
+    if (midiAccess || connecting) return;
     connecting = true;
     $('midi').disabled = true;
     try {
-      midiAccess ??= await navigator.requestMIDIAccess({ sysex: false });
+      midiAccess = await navigator.requestMIDIAccess({ sysex: false });
       midiAccess.onstatechange = syncInputs;
       syncInputs();
     } catch (error) {
+      midiAccess = null;
       const hint = error.name === 'NotAllowedError' || error.name === 'SecurityError'
-        ? 'Der Browser hat MIDI nicht freigegeben. Prüfe die Berechtigungen oder öffne die Seite in MIDIWeb Browser.'
-        : 'Keyboard nicht erreichbar. Prüfe die USB-Verbindung und versuch es erneut.';
-      midiState('unavailable', 'MIDI nicht verbunden', hint);
+        ? 'Der Browser hat MIDI nicht freigegeben. Prüfe die Website-Berechtigungen.'
+        : 'Der Browser konnte MIDI nicht öffnen. Prüfe die Verbindung und versuch es erneut.';
+      midiState(false, hint, true);
     } finally { connecting = false; $('midi').disabled = false; }
-  });
+  }
+  async function prepareMidi() {
+    if (midiPrepared) return;
+    midiPrepared = true;
+    if (typeof navigator.requestMIDIAccess !== 'function') {
+      midiState(false, window.isSecureContext
+        ? 'Dieser Browser unterstützt kein MIDI. Auf dem iPhone oder iPad kannst du die App in MIDIWeb Browser öffnen.'
+        : 'Öffne die App über HTTPS, damit der Browser auf dein Klavier zugreifen kann.');
+      return;
+    }
+    let permission;
+    try { permission = await navigator.permissions?.query({ name: 'midi', sysex: false }); }
+    catch { /* Some MIDI browser apps cannot report the permission. */ }
+    // Never open a surprise permission prompt on page load.
+    if (permission?.state === 'granted') connectMidi();
+    else midiState(false, '', true);
+  }
+  $('midi').addEventListener('click', connectMidi);
 
   const keyButtons = new Map();
   function testKey(pitch, source, down) {

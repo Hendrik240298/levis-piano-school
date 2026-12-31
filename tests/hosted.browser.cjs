@@ -414,8 +414,7 @@ test('real loopback server saves only the successfully opened score to recents',
   for (const [visit, pitches] of [[0, [65, 67]], [1, [65]]]) {
     if (visit === 0) {
       await tileButton(page, 'Gültig').first().click();
-      await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-      await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+      await page.locator('#midi-box').waitFor();
     } else await page.getByRole('button', { name: /Weiterüben.*Gültig/ }).click();
     await currentTitle(page, 'Gültig').waitFor();
     await page.evaluate(values => {
@@ -472,8 +471,7 @@ test('real hosted journal saves a 128-pitch chord on exact retry and rejects a d
     return json(route, { error: 'Testweise nicht verfügbar' }, 503);
   });
   await tileButton(page, 'Alle Töne').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.locator('#midi-box').waitFor();
   const time = new Date();
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(+time + 1000));
@@ -530,8 +528,7 @@ test('hosted exit immediately after a timed cue resumes at the next attack', asy
   });
   await page.goto(origin);
   await tileButton(page, 'Timed').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.locator('#midi-box').waitFor();
   const time = new Date();
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(+time + 1000));
@@ -555,6 +552,7 @@ async function fakeKeyboard(page) {
   await page.addInitScript(() => {
     const make = id => ({ id, name: id, state: 'connected', onmidimessage: null });
     const input = make('Testpiano'), mirror = make('Spiegel');
+    navigator.permissions.query = async () => ({ state: 'granted' });
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => ({ inputs: new Map([[input.id, input], [mirror.id, mirror]]) }) });
     window.testMidi = (data, both = false) => {
       input.onmidimessage({ data: new Uint8Array(data) });
@@ -576,8 +574,7 @@ test('a permanently rejected practice batch does not retry or discard subsequent
   });
   await page.goto(origin);
   await tileButton(page, 'Teststück').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.locator('#midi-box').waitFor();
   const time = new Date();
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(+time + 1000));
@@ -609,8 +606,7 @@ test('a take limit rolls the unsaved attacks to a new take without changing thei
   });
   await page.goto(origin);
   await tileButton(page, 'Teststück').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.locator('#midi-box').waitFor();
   const time = new Date();
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(+time + 1000));
@@ -660,8 +656,7 @@ test('a full account waits for explicit export and clear before saving its pendi
   });
   await page.goto(origin);
   await tileButton(page, 'Teststück').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.locator('#midi-box').waitFor();
   await page.evaluate(() => window.testMidi([0x90, 65, 81]));
   await back(page).click();
   await page.getByText(/Dein Übungsspeicher ist voll/, { exact: false }).filter({ visible: true }).waitFor();
@@ -707,8 +702,7 @@ test('hosted takes capture real MIDI once and resume the chosen passage and sett
   });
   await page.goto(origin);
   await tileButton(page, 'Eigenes Stück').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.locator('#midi-box').waitFor();
   // The browser batches diagnostics; the port inventory arrives with the next flush.
   await page.waitForResponse(response => response.url().endsWith('/api/diagnostics') && response.request().method() === 'POST', { timeout: 9000 });
   assert.ok(diagnostics.some(event => event.type === 'midi-state' && event.detail.includes('Testpiano')),
@@ -1346,6 +1340,7 @@ test('MIDI diagnostics log empty inventories and reconnection without duplicate 
   await page.addInitScript(() => {
     const port = { id: 'key', name: 'Testpiano', state: 'connected', onmidimessage: null };
     const access = { inputs: new Map() };
+    navigator.permissions.query = async () => ({ state: 'prompt' });
     Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
     window.testMidiInventory = connected => {
       access.inputs = connected ? new Map([[port.id, port]]) : new Map();
@@ -1355,8 +1350,8 @@ test('MIDI diagnostics log empty inventories and reconnection without duplicate 
   await page.clock.install();
   await page.goto(origin);
   await tileButton(page, 'Anschlusstest').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('Kein Keyboard', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Klavier freigeben' }).click();
+  await page.getByText('Schließ dein Klavier per USB oder Bluetooth-MIDI an.', { exact: true }).waitFor();
   await page.evaluate(() => {
     for (const connected of [false, true, true, false, false, true]) window.testMidiInventory(connected);
   });
@@ -1537,8 +1532,7 @@ test('real loopback resumes after a timer-confirmed early attack without further
   fixture.writeUInt32BE(fixture.length - 22, 18);
   await page.locator('.screen input[type=file]').setInputFiles({ name: 'Einsatz.mid', mimeType: 'audio/midi', buffer: fixture });
   await tileButton(page, 'Einsatz').click();
-  await page.getByRole('button', { name: 'MIDI verbinden' }).click();
-  await page.getByText('2 MIDI-Eingänge verbunden').waitFor();
+  await page.locator('#midi-box').waitFor();
   const time = new Date();
   await page.clock.install({ time });
   await page.clock.pauseAt(new Date(+time + 1000));

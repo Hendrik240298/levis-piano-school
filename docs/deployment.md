@@ -44,7 +44,7 @@ Hinter einem HTTPS-Reverse-Proxy `PUBLIC_ORIGIN` auf den exakten externen Urspru
 
 Der Server akzeptiert den öffentlichen Ursprung zusätzlich zur direkten Server-Adresse: Ein bestehender lokaler HTTP-Stack bleibt im Heimnetz parallel zum HTTPS-Zugriff nutzbar. Dafür `COOKIE_SECURE=false` lassen; das Sitzungs-Cookie wird je Anfrage gesetzt – mit `Secure` für Anfragen vom HTTPS-Ursprung, ohne `Secure` für die direkte Adresse. Nur für reinen TLS-Betrieb ohne lokale HTTP-Adresse `COOKIE_SECURE=true` setzen. HTTP nicht parallel von außen erreichbar lassen. Ersteinrichtung dabei ausgeschaltet lassen und offen kommunizierte Zugangsschlüssel durch neue ersetzen. Setze Zugriffsbeschränkung und Anfragelimits vor die App; das Beispiel ist kein gehärteter öffentlicher Mehrbenutzerdienst.
 
-Teste im tatsächlich benutzten Browser, ob „MIDI verbinden“ das Keyboard anbietet. Ein erfolgreicher Gesundheitscheck ist kein MIDI-Test. Auf dem iPad einen passenden Web-MIDI-fähigen Browser bzw. die USB-MIDI-Bridge verwenden; prüfe Legato und schnelle Tonwiederholungen auch am realen Instrument.
+Öffne im tatsächlich benutzten Browser ein Stück, tippe bei Bedarf auf **Klavier freigeben** und spiele eine Taste am Instrument. Erst wenn die Note ankommt, soll oben **Verbunden** stehen. Ein erfolgreicher Gesundheitscheck ist kein MIDI-Test. Auf dem iPad einen Web-MIDI-fähigen Browser bzw. die USB-MIDI-Bridge verwenden; prüfe Legato und schnelle Tonwiederholungen auch am realen Instrument.
 
 ## Lokale Entwicklung ohne Container
 

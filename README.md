@@ -20,13 +20,13 @@ Die mitgelieferte Compose-Datei baut die App aus dem Checkout. Sie bindet standa
 - **Tempo und Anhören:** Bei **Start** laufen die Noten stumm mit; **Anhören** erzeugt synchron einen Klavierklang aus derselben MIDI-Datei, auch langsamer, pro Hand und im Loop. Es braucht keinen Audio-Upload und keinen Netzzugriff für die Klangerzeugung.
 - **Loop:** Taktbereich per Zahlenfeld oder direkt im Notenblatt wählen.
 - **Mitlaufende Zeile:** Der Zeiger bleibt mittig, die Noten laufen von rechts nach links. Wischen scrollt frei mit Schwung; der Taktregler und das Taktfeld springen direkt zu einem Takt. Die Ansicht **Zeilen** zeigt weiterhin klassische Zeilen mit Umbruch.
-- **MIDI-Eingang:** Verbindet Web-MIDI-fähige Keyboards. Mehrere Eingänge werden entdoppelt; im Bedienfeld lässt sich unter **MIDI-Eingang** gezielt ein einzelner Eingang wählen. Die Statuszeile zeigt empfangene Note, Kanal und Annahmestatus.
+- **Klavierverbindung:** Die Anzeige wechselt bei der ersten empfangenen Note auf **Verbunden**. Mehrere Eingänge werden entdoppelt; Namen und Eingangsauswahl stehen nur im Bedienfeld unter **MIDI-Eingang**. Die Statuszeile zeigt empfangene Note, Kanal und Annahmestatus.
 
 ## Digitalpiano anschließen
 
-1. Digitalpiano per USB (oder MIDI-Interface) mit dem Gerät verbinden.
-2. In der App auf **MIDI verbinden** tippen und die MIDI-Freigabe des Browsers erlauben.
-3. Ein Stück im Katalog öffnen. Unter **Warten** kannst du dir die nächste Spielstelle zeigen lassen; mit **Anhören** hörst du dieselbe Datei als Referenz.
+1. Digitalpiano per USB (oder MIDI-Interface) anschließen oder über Bluetooth-MIDI mit dem Gerät koppeln.
+2. Ein Stück im Katalog öffnen. Falls **Klavier freigeben** erscheint, darauf tippen und den Zugriff erlauben. Wenn der Browser die Freigabe bereits meldet, hört die App automatisch auf das Klavier.
+3. Eine Taste spielen: Sobald die Note ankommt, steht oben **Verbunden**. Du kannst direkt mit dem Üben anfangen; die erste Note zählt bereits mit.
 
 Auf dem iPad unterstützt Safari kein Web MIDI. Dort eine Web-MIDI-fähige Browser-App wie **MIDIWeb Browser** verwenden und darin die Seite öffnen. Wenn mehrere MIDI-Eingänge erscheinen, im Bedienfeld unter **MIDI-Eingang** gezielt das Digitalpiano auswählen.
 
