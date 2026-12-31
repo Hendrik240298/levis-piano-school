@@ -54,8 +54,8 @@ const markers = {
 };
 let html = await read('index.html');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version) || html.split('<!-- APP VERSION -->').length !== 3) {
-  throw new Error('Expected a valid package version and one marker for each static screen');
+if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version) || html.split('<!-- APP VERSION -->').length !== 2) {
+  throw new Error('Expected a valid package version and one version marker for the hosted gate');
 }
 html = html.replaceAll('<!-- APP VERSION -->', version);
 for (const [marker, content] of Object.entries(markers)) {

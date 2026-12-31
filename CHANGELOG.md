@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.2 – 2026-12-31
+
+- **Direkt spielen:** Beim Öffnen eines Stücks oder mit **Weiterüben** startet der MIDI-Zugriff mit demselben Tipp. Eine vorhandene Freigabe erfordert keinen weiteren Klick; **Klavier freigeben** erscheint nur, wenn der automatische Zugriff fehlschlägt.
+- **Kompaktere Übeansicht:** **Taste spielen** steht unauffällig beim Verbindungsstatus und verschwindet nach der ersten empfangenen Note. Nur bei mehreren Eingängen erscheint daneben ein Pfeil für die Eingangsauswahl, ohne zusätzliche Zeile.
+- Die Fußzeile im Übepult entfällt. Die Version bleibt auf der Anmeldung und im Katalog sichtbar.
+
 ## 1.10.1 – 2026-12-31
 
 - **Klavierverbindung:** Bei bereits erteilter Browser-Freigabe hört das Übepult automatisch auf das Klavier. Andernfalls erscheint **Klavier freigeben**.

@@ -143,6 +143,73 @@ async function catalogue(page, items, recordPlay = async route => json(route, { 
   await page.route('**/api/plays', recordPlay);
 }
 
+test('opening a piece starts MIDI on the same tap even if the permission query is unavailable', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await page.addInitScript(() => {
+    const port = { id: 'key', name: 'Testpiano', state: 'connected', onmidimessage: null };
+    window.midiRequests = [];
+    navigator.permissions.query = async () => { throw new TypeError('Unknown permission'); };
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async options => {
+      const active = navigator.userActivation.isActive;
+      window.midiRequests.push({ options, active });
+      if (!active) throw new DOMException('Gesture required', 'NotAllowedError');
+      return { inputs: new Map([[port.id, port]]) };
+    } });
+    window.playNote = () => port.onmidimessage({ data: Uint8Array.of(0x90, 65, 80) });
+  });
+  await catalogue(page, [piece('piano', 'Direkt spielen')]);
+  await page.route('**/api/profiles', route => json(route, { accountId: activeSession.accountId, slots: {} }));
+  await page.route('**/api/practice/resume', route => json(route, { items: [] }));
+  await page.route('**/api/practice', route => json(route, { ok: true }));
+  await page.route('**/api/diagnostics', route => json(route, { ok: true }));
+  const started = deferred(), release = deferred();
+  t.after(() => release.resolve());
+  let first = true;
+  await page.route('**/api/music/piano/file', async route => {
+    if (first) {
+      first = false;
+      started.resolve();
+      await release.promise;
+    }
+    await midiFile(route, midi(65));
+  });
+
+  const tile = tileButton(page, 'Direkt spielen');
+  const requests = () => page.evaluate(() => window.midiRequests);
+  const oneRequest = [{ options: { sysex: false }, active: true }];
+  const play = async () => {
+    await currentTitle(page, 'Direkt spielen').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Klavier freigeben' }).count(), 0);
+    assert.equal(await page.locator('#midi-help').isVisible(), false);
+    assert.equal(await page.locator('#midi-label').textContent(), 'Nicht verbunden');
+    const tip = page.locator('#midi-status #midi-tip');
+    assert.ok(await tip.isVisible(), 'the quiet hint sits next to the connection status');
+    assert.equal(await tip.textContent(), 'Taste spielen');
+    await page.evaluate(() => window.playNote());
+    assert.equal(await page.locator('#midi-label').textContent(), 'Verbunden');
+    assert.equal(await tip.isVisible(), false);
+    assert.equal(await page.locator('#count').textContent(), '1 / 2');
+    assert.equal(await page.locator('#drawer-aux').isVisible(), false, 'a single input needs no extra row');
+    assert.equal(await page.locator('.drawer-foot').count(), 0);
+  };
+  await page.goto(origin);
+  await tile.waitFor();
+  assert.deepEqual(await requests(), [], 'the catalogue does not request access');
+  await tile.tap();
+  await started.promise;
+  try { assert.deepEqual(await requests(), oneRequest, 'request access before the piece download resolves'); }
+  finally { release.resolve(); }
+  await play();
+  await back(page).tap();
+  await tile.tap();
+  await currentTitle(page, 'Direkt spielen').waitFor();
+  assert.deepEqual(await requests(), oneRequest, 'reopening reuses the already open MIDI access');
+  await page.reload();
+  await tile.tap();
+  await play();
+  assert.deepEqual(await requests(), oneRequest, 'a page reload still needs no separate button');
+});
+
 test('malformed MIDI after a successful score stays in catalogue without a play record', async t => {
   const page = await pageFor(t);
   const recorded = [];
@@ -701,10 +768,11 @@ test('hosted takes capture real MIDI once and resume the chosen passage and sett
     return json(route, { ok: true });
   });
   await page.goto(origin);
+  const diagnosticsSaved = page.waitForResponse(response => response.url().endsWith('/api/diagnostics') && response.request().method() === 'POST', { timeout: 9000 });
   await tileButton(page, 'Eigenes Stück').click();
   await page.locator('#midi-box').waitFor();
   // The browser batches diagnostics; the port inventory arrives with the next flush.
-  await page.waitForResponse(response => response.url().endsWith('/api/diagnostics') && response.request().method() === 'POST', { timeout: 9000 });
+  await diagnosticsSaved;
   assert.ok(diagnostics.some(event => event.type === 'midi-state' && event.detail.includes('Testpiano')),
     'the port inventory reaches the diagnostics log');
   await page.getByRole('button', { name: 'Tempo', exact: true }).click();
@@ -724,8 +792,8 @@ test('hosted takes capture real MIDI once and resume the chosen passage and sett
   assert.deepEqual(written.flatMap(batch => batch.events).map(event => event.slice(1, 4)), [[0x92, 65, 81], [0x82, 65, 0], [0xb2, 64, 127]]);
   assert.deepEqual(written.flatMap(batch => batch.events).map(event => [event.length, event[7]]),
     [[8, null], [8, null], [8, null]], 'tempo mode records no expectation, but the tuple carries the field');
-  assert.deepEqual(written.at(-1).context, { version: buildVersion, midi: [] },
-    'the take names the app version even when the keyboard connects after opening');
+  assert.deepEqual(written.at(-1).context, { version: buildVersion, midi: ['Testpiano', 'Spiegel'] },
+    'already available inputs are recorded when the take opens');
   assert.deepEqual(written.at(-1).state.loop, [2, 2]);
   assert.equal(written.at(-1).state.hand, 'right');
   assert.equal(written.at(-1).state.rate, 0.5);
@@ -1340,8 +1408,13 @@ test('MIDI diagnostics log empty inventories and reconnection without duplicate 
   await page.addInitScript(() => {
     const port = { id: 'key', name: 'Testpiano', state: 'connected', onmidimessage: null };
     const access = { inputs: new Map() };
-    navigator.permissions.query = async () => ({ state: 'prompt' });
-    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+    window.midiRequests = 0;
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => {
+      if (++window.midiRequests !== 1) return access;
+      return new Promise((_, reject) => {
+        window.denyMidi = () => reject(new DOMException('Denied', 'NotAllowedError'));
+      });
+    } });
     window.testMidiInventory = connected => {
       access.inputs = connected ? new Map([[port.id, port]]) : new Map();
       access.onstatechange();
@@ -1350,8 +1423,17 @@ test('MIDI diagnostics log empty inventories and reconnection without duplicate 
   await page.clock.install();
   await page.goto(origin);
   await tileButton(page, 'Anschlusstest').click();
-  await page.getByRole('button', { name: 'Klavier freigeben' }).click();
-  await page.getByText('Schließ dein Klavier per USB oder Bluetooth-MIDI an.', { exact: true }).waitFor();
+  await currentTitle(page, 'Anschlusstest').waitFor();
+  const enable = page.getByRole('button', { name: 'Klavier freigeben' });
+  assert.deepEqual([await page.evaluate(() => window.midiRequests), await enable.count()], [1, 0],
+    'a pending browser request does not block the score or show a second permission action');
+  await page.evaluate(() => window.denyMidi());
+  await enable.waitFor();
+  assert.equal(await page.evaluate(() => window.midiRequests), 1, 'manual fallback only after automatic access fails');
+  await enable.click();
+  await enable.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#midi-help').isVisible(), false, 'no connection notice for an empty inventory');
+  assert.equal(await page.locator('#midi-tip').isVisible(), false, 'no playing hint without an input');
   await page.evaluate(() => {
     for (const connected of [false, true, true, false, false, true]) window.testMidiInventory(connected);
   });

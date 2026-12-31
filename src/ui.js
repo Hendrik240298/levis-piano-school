@@ -46,7 +46,7 @@
   const EARLY_WINDOW_MS = 70;
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
   let waitTime = 0, waitRound = 0;
-  let midiAccess = null, midiPrepared = false, connecting = false;
+  let midiAccess = null, connecting = false;
   let lastKeys = '', lastCue = '';
   let lastMidiSignal = '';
   const target = () => practice.steps[practice.position];
@@ -667,7 +667,7 @@
     const { num, den } = score.bars[0];
     $('piece-meta').textContent = `${score.bars.length} ${score.bars.length === 1 ? 'Takt' : 'Takte'} · ${num}/${den}${name ? ' · vereinfachte Notation' : ' · zum Ausprobieren'}`;
     $('demo').hidden = !name || hosted;
-    $('test-box').hidden = !!name;
+    $('drawer-aux').hidden = !!name;
     $('file-error').hidden = true;
     $('audio-error').hidden = true;
     $('bar-slider').max = score.bars.length;
@@ -684,7 +684,6 @@
     paint();
     paintProfile();
     if (chosenProfile().fingering) setFingering(true, true);
-    prepareMidi();
   }
 
   function cancelTravel() {
@@ -1258,15 +1257,14 @@
     $('midi-status').dataset.state = verified ? 'connected' : 'idle';
     $('midi-status').hidden = offerAccess;
     text($('midi-label'), verified ? 'Verbunden' : 'Nicht verbunden');
+    $('midi-tip').hidden = verified || offerAccess || !ports.size;
     $('midi').hidden = !offerAccess;
     text($('midi-help'), hint);
     $('midi-help').hidden = !hint;
   }
   function paintMidiConnection() {
     const verified = midiChoice === 'all' ? confirmedMidi.size > 0 : confirmedMidi.has(midiChoice);
-    midiState(verified, verified ? '' : ports.size
-      ? 'Spiel eine Taste am Klavier.'
-      : 'Schließ dein Klavier per USB oder Bluetooth-MIDI an.');
+    midiState(verified);
   }
   function refreshMidiInputs() {
     const list = [...ports.values()];
@@ -1279,18 +1277,18 @@
         document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'midi-state', detail: signal } }));
       }
     }
-    const picker = $('midi-picker');
     paintMidiConnection();
-    if (!list.length) {
-      $('midi-box').hidden = true;
+    const box = $('midi-box');
+    box.hidden = list.length < 2;
+    if (box.hidden) {
+      box.open = false;
       return;
     }
-    const options = [new Option(`Alle Eingänge (${list.length})`, 'all'),
+    const picker = $('midi-picker');
+    const options = [new Option('Automatisch', 'all'),
       ...list.map(port => new Option(port.name || 'Unbenannter MIDI-Eingang', port.id))];
     picker.replaceChildren(...options);
     picker.value = midiChoice;
-    $('midi-box').hidden = false;
-    $('midi-detail').textContent = list.map((port, i) => `${i + 1}. ${port.name || 'Unbenannt'}${port.manufacturer ? ' – ' + port.manufacturer : ''}${port.state ? ` (${port.state})` : ''}`).join(' · ');
   }
   function syncInputs() {
     const inputs = new Map([...midiAccess.inputs.values()].filter(p => p.state !== 'disconnected').map(p => [p.id, p]));
@@ -1327,8 +1325,26 @@
     refreshMidiInputs();
     if (practiceActive()) paint();
   });
+  const midiBox = $('midi-box');
+  midiBox.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !midiBox.open) return;
+    e.preventDefault();
+    e.stopPropagation();
+    midiBox.open = false;
+    midiBox.querySelector('summary').focus();
+  });
+  document.addEventListener('pointerdown', e => {
+    if (midiBox.open && !midiBox.contains(e.target)) midiBox.open = false;
+  });
+  function midiAvailable() {
+    if (typeof navigator.requestMIDIAccess === 'function') return true;
+    midiState(false, window.isSecureContext
+      ? 'Dieser Browser unterstützt kein MIDI. Auf dem iPhone oder iPad kannst du die App in MIDIWeb Browser öffnen.'
+      : 'Öffne die App über HTTPS, damit der Browser auf dein Klavier zugreifen kann.');
+    return false;
+  }
   async function connectMidi() {
-    if (midiAccess || connecting) return;
+    if (midiAccess || connecting || !midiAvailable()) return;
     connecting = true;
     $('midi').disabled = true;
     try {
@@ -1343,22 +1359,16 @@
       midiState(false, hint, true);
     } finally { connecting = false; $('midi').disabled = false; }
   }
-  async function prepareMidi() {
-    if (midiPrepared) return;
-    midiPrepared = true;
-    if (typeof navigator.requestMIDIAccess !== 'function') {
-      midiState(false, window.isSecureContext
-        ? 'Dieser Browser unterstützt kein MIDI. Auf dem iPhone oder iPad kannst du die App in MIDIWeb Browser öffnen.'
-        : 'Öffne die App über HTTPS, damit der Browser auf dein Klavier zugreifen kann.');
-      return;
-    }
+  async function prepareOfflineMidi() {
+    if (!midiAvailable()) return;
     let permission;
     try { permission = await navigator.permissions?.query({ name: 'midi', sysex: false }); }
     catch { /* Some MIDI browser apps cannot report the permission. */ }
-    // Never open a surprise permission prompt on page load.
+    // The offline demo opens without a gesture, unlike a catalogue piece.
     if (permission?.state === 'granted') connectMidi();
     else midiState(false, '', true);
   }
+  if (hosted) document.addEventListener('piano:request-midi', connectMidi);
   $('midi').addEventListener('click', connectMidi);
 
   const keyButtons = new Map();
@@ -1671,7 +1681,10 @@
   if (!hosted) restoreProfiles();
 
   let width = elScore.clientWidth, height = elScore.clientHeight;
-  if (!hosted) openScore('', Piano.makeScore(demo));
+  if (!hosted) {
+    openScore('', Piano.makeScore(demo));
+    prepareOfflineMidi();
+  }
   function resize(force = false, syncPan = true) {
     if (!practiceActive() || draggingPanes || paneScore.hidden) return;
     if (!force && width === elScore.clientWidth && height === elScore.clientHeight) return;

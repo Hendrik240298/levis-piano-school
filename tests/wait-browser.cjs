@@ -59,8 +59,8 @@ const down = (page, pitch, port = 'A', channel = 0) => stroke(page, port, 0x90 +
 const up = (page, pitch, port = 'A', channel = 0) => stroke(page, port, 0x80 + channel, pitch, 0);
 const count = page => page.locator('#count').textContent();
 
-async function openMidiStatus(t, permission, width = 390) {
-  const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
+async function openMidiStatus(t, permission, width = 390, mobile = true) {
+  const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: mobile, hasTouch: mobile });
   page.setDefaultTimeout(2500);
   t.after(() => page.close());
   await page.addInitScript(permission => {
@@ -96,18 +96,25 @@ test('granted MIDI listens automatically and the first played note confirms the 
   const label = page.locator('#midi-label');
   const picker = page.locator('#midi-picker');
   const help = page.locator('#midi-help');
-  await page.locator('#midi-box').waitFor();
+  await page.waitForFunction(() => window.midiRequests.length === 1);
   assert.deepEqual(await page.evaluate(() => window.midiRequests), [{ sysex: false }]);
   assert.equal(await page.getByRole('button', { name: 'Klavier freigeben' }).count(), 0);
   assert.equal(await label.textContent(), 'Nicht verbunden', 'a system port alone is not a piano');
-  assert.match(await help.textContent(), /Spiel eine Taste/);
+  assert.equal(await help.isVisible(), false, 'waiting for a first note is not an error');
   await page.locator('#test-box summary').tap();
   await page.locator('#test-keys button').first().press('Enter');
   assert.equal(await label.textContent(), 'Nicht verbunden', 'demo keys do not verify MIDI');
 
   await page.locator('#file').setInputFiles({ name: 'Synthetic.mid', mimeType: 'audio/midi', buffer: fixture([[0, 60], [48, 62]]) });
   await page.locator('#piece-title').filter({ hasText: 'Synthetic' }).waitFor();
+  assert.equal(await page.locator('#midi-box').isVisible(), false, 'one input is automatic');
   await page.evaluate(() => window.inventory('through', 'piano', 'other'));
+  const chooser = page.locator('#midi-box summary');
+  assert.equal(await chooser.getAttribute('aria-label'), 'Eingang wählen');
+  assert.ok(await chooser.isVisible());
+  assert.equal(await page.locator('.bar #midi-box').count(), 1, 'input selection shares the connection header');
+  assert.equal(await page.locator('#drawer-aux').isVisible(), false, 'no input row in the drawer');
+  assert.equal(await picker.isVisible(), false, 'the selector is disclosed only on demand');
   await stroke(page, 'piano', 0xf8);
   await stroke(page, 'piano', 0xb0, 64, 127);
   await up(page, 60, 'piano');
@@ -119,13 +126,23 @@ test('granted MIDI listens automatically and the first played note confirms the 
   assert.equal(await count(page), '1 / 2', 'the confirming note also counts in practice');
   await up(page, 60, 'piano');
 
-  await page.locator('#midi-box summary').tap();
+  const chrome = page.locator('#chrome');
+  const originalHeight = await chrome.evaluate(node => node.offsetHeight);
+  await chooser.tap();
+  assert.ok(await picker.isVisible());
+  assert.equal(await chrome.evaluate(node => node.offsetHeight), originalHeight, 'opening the menu does not shrink the score');
+  const bounds = await page.locator('.midi-panel').boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390, 'the menu fits on a phone');
+  assert.deepEqual(await picker.locator('option').allTextContents(), ['Automatisch', 'Through Port 0', 'MIDI bridge', 'Virtual MIDI']);
   await picker.selectOption('other');
   await down(page, 62, 'piano');
   assert.equal(await label.textContent(), 'Nicht verbunden', 'an excluded input cannot verify the selected one');
   assert.equal(await count(page), '1 / 2');
   await picker.selectOption('piano');
   assert.equal(await label.textContent(), 'Verbunden', 'the previously verified input is still present');
+  await picker.press('Escape');
+  assert.equal(await picker.isVisible(), false);
+  assert.ok(await chooser.evaluate(node => document.activeElement === node));
   await page.evaluate(() => window.inventory('through', 'other'));
   assert.equal(await label.textContent(), 'Nicht verbunden', 'system ports do not hide the loss of the piano');
   await page.evaluate(() => window.inventory('through', 'piano', 'other'));
@@ -133,12 +150,68 @@ test('granted MIDI listens automatically and the first played note confirms the 
   await down(page, 62, 'piano');
   assert.equal(await label.textContent(), 'Verbunden');
   assert.equal(await count(page), '2 / 2');
+  await page.evaluate(() => window.inventory('piano'));
+  assert.equal(await chooser.isVisible(), false, 'the extra control disappears when only one input remains');
+  assert.equal(await label.textContent(), 'Verbunden');
+});
+
+for (const width of [480, 621]) test(`MIDI header fits before the first note at ${width}px`, async t => {
+  const page = await openMidiStatus(t, 'granted', width, false);
+  const title = page.locator('#piece-title');
+  const chooser = page.locator('#midi-box summary');
+  const picker = page.locator('#midi-picker');
+  const header = page.locator('.bar');
+  await page.locator('#file').setInputFiles({ name: 'Synthetic.mid', mimeType: 'audio/midi', buffer: fixture([[0, 60], [48, 62]]) });
+  await title.filter({ hasText: 'Synthetic' }).waitFor({ state: 'attached' });
+  await page.locator('#midi-tip').waitFor();
+  assert.equal(await chooser.isVisible(), false);
+
+  const layout = () => header.evaluate(bar => {
+    const bounds = selector => bar.querySelector(selector).getBoundingClientRect().toJSON();
+    const text = selector => {
+      const range = document.createRange();
+      range.selectNodeContents(bar.querySelector(selector));
+      return range.getBoundingClientRect().toJSON();
+    };
+    return { bar: bar.getBoundingClientRect().toJSON(), title: bounds('#piece-title'),
+      titleText: text('#piece-title'), status: bounds('#midi-status'), tip: text('#midi-tip'),
+      chooser: bounds('#midi-box summary'), collapse: bounds('#collapse'), openFile: bounds('#choose') };
+  });
+  const contains = (outer, inner) => inner.width > 0 && inner.height > 0 &&
+    outer.left <= inner.left && outer.right >= inner.right && outer.top <= inner.top && outer.bottom >= inner.bottom;
+  const sharesRow = (a, b) => a.top < b.bottom && b.top < a.bottom;
+  const one = await layout();
+  await page.evaluate(() => window.inventory('through', 'other'));
+  await chooser.waitFor();
+  const two = await layout();
+
+  assert.equal(two.bar.height, one.bar.height, 'adding the chevron must not add a header row');
+  for (const [ports, geometry] of [[1, one], [2, two]]) {
+    assert.ok(contains(geometry.bar, geometry.title) && contains(geometry.title, geometry.titleText), `${ports} input(s): piece title must fit (box ${geometry.title.width}px, text ${geometry.titleText.width}px)`);
+    assert.ok(contains(geometry.status, geometry.tip), `${ports} input(s): first-note hint fits within the status`);
+    assert.ok(sharesRow(geometry.status, geometry.openFile) && sharesRow(geometry.status, geometry.collapse),
+      `${ports} input(s): MIDI status and collapse stay on the file-control row`);
+  }
+  assert.equal(await page.locator('#midi-label').textContent(), 'Nicht verbunden');
+  assert.equal(await page.locator('#midi-tip').textContent(), 'Taste spielen');
+  assert.ok(contains(two.bar, two.chooser) && sharesRow(two.status, two.chooser) &&
+    two.status.right <= two.chooser.left && two.chooser.right <= two.collapse.left, 'chevron fits between status and collapse');
+  await chooser.click();
+  await picker.waitFor();
+  assert.equal((await layout()).bar.height, one.bar.height, 'opening the picker must not resize the header');
+  const panel = await page.locator('.midi-panel').boundingBox();
+  assert.ok(panel.x >= 0 && panel.x + panel.width <= width, 'the picker panel fits the viewport');
+  await picker.selectOption('other');
+  assert.equal(await picker.inputValue(), 'other');
+  await picker.press('Escape');
+  assert.equal(await picker.isVisible(), false);
+  assert.ok(await chooser.evaluate(node => document.activeElement === node));
 });
 
 for (const [first, second] of [['piano', 'other'], ['other', 'piano']]) test(`mirrored MIDI needs a fresh note after unplugging (${first} first)`, async t => {
   const page = await openMidiStatus(t, 'granted');
   const label = page.locator('#midi-label');
-  await page.locator('#midi-box').waitFor();
+  await page.waitForFunction(() => window.midiRequests.length === 1);
   await page.locator('#file').setInputFiles({ name: 'Synthetic.mid', mimeType: 'audio/midi', buffer: fixture([[0, 60], [48, 60]]) });
   await page.locator('#piece-title').filter({ hasText: 'Synthetic' }).waitFor();
   const time = new Date('2026-01-01T00:00:00Z');
@@ -195,7 +268,8 @@ for (const permission of ['prompt', 'unknown']) test(`MIDI waits for a user acti
     await enable.tap();
   }
   await enable.waitFor({ state: 'hidden' });
-  assert.match(await page.locator('#midi-help').textContent(), /USB oder Bluetooth-MIDI/);
+  assert.equal(await page.locator('#midi-help').isVisible(), false);
+  assert.equal(await page.locator('#midi-label').textContent(), 'Nicht verbunden');
   await page.evaluate(() => window.inventory('piano'));
   await down(page, 60, 'piano');
   assert.equal(await page.locator('#midi-label').textContent(), 'Verbunden');

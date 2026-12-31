@@ -5,11 +5,12 @@ const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'dist', 'index.html'), 'utf8');
 const { version } = require('../package.json');
 
-test('keeps the lockfile and downloadable app on the package version', () => {
+test('keeps the package version on the hosted gate, not in the practice drawer', () => {
   const lock = require('../package-lock.json');
   assert.equal(lock.version, version);
   assert.equal(lock.packages[''].version, version);
-  assert.ok(html.includes(`<small class="drawer-version" id="practice-version">v${version}</small>`));
+  assert.ok(html.includes(`<small class="hosted-version" id="hosted-version">v${version}</small>`));
+  assert.equal(/id="practice-version"|Deine MIDI-Datei bleibt auf diesem Gerät\./.test(html), false, 'no metadata footer in practice');
 });
 
 test('ships one self-contained page with the expected branding', () => {

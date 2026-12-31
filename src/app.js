@@ -293,6 +293,8 @@
   async function practice(item, grid, resume) {
     const request = ++selection;
     status.textContent = `„${item.name}“ wird geladen …`;
+    // Both catalogue and resume buttons reach this before awaiting the score.
+    document.dispatchEvent(new Event('piano:request-midi'));
     try {
       const res = await fetch(`api/music/${item.id}/file`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

@@ -33,8 +33,17 @@
         <button id="choose" class="primary" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>MIDI öffnen</button>
         <input id="file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi" hidden>
       </div>
-      <span class="midi" id="midi-status" role="status" aria-label="Klavierverbindung"><span class="dot" aria-hidden="true"></span><span id="midi-label">Nicht verbunden</span></span>
-      <button id="midi" class="midi midi-enable" type="button" hidden>Klavier freigeben</button>
+      <div class="midi-tools">
+        <span class="midi" id="midi-status" role="status" aria-label="Klavierverbindung"><span class="dot" aria-hidden="true"></span><span class="midi-copy"><span id="midi-label">Nicht verbunden</span><span id="midi-tip" class="midi-tip" hidden>Taste spielen</span></span></span>
+        <button id="midi" class="midi midi-enable" type="button" hidden>Klavier freigeben</button>
+        <details id="midi-box" hidden>
+          <summary class="icon midi-choose" aria-label="Eingang wählen" title="Eingang wählen"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+          <div class="midi-panel">
+            <label for="midi-picker">Klaviereingang</label>
+            <select id="midi-picker"></select>
+          </div>
+        </details>
+      </div>
       <button id="collapse" class="icon bar-toggle" type="button" aria-expanded="true" aria-controls="drawer" aria-label="Bedienfeld einklappen" title="Bedienfeld einklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 12 5-5 5 5"/></svg></button>
     </div>
     <p id="midi-help" class="banner" role="status" hidden></p>
@@ -95,20 +104,13 @@
         <p class="drawer-status"><span id="hint" class="hint" role="status">Tippe auf Start.</span><span id="last" class="last"></span></p>
       </div>
       <p class="banner error" id="audio-error" role="alert" hidden></p>
-      <div class="drawer-aux">
+      <div class="drawer-aux" id="drawer-aux">
         <details id="test-box">
           <summary>Ohne Keyboard testen</summary>
           <p>Diese Tasten passen zur Fingerübung. Für Akkorde mehrere Tasten gleichzeitig halten. Am Computer gehen auch die Buchstaben.</p>
           <div class="test-keys" id="test-keys" aria-label="Testtasten für die Fingerübung"></div>
         </details>
-        <details id="midi-box" hidden>
-          <summary>MIDI-Eingang</summary>
-          <p id="midi-detail"></p>
-          <label for="midi-picker">Verwendeter Eingang</label>
-          <select id="midi-picker"></select>
-        </details>
       </div>
-      <p class="drawer-foot"><small class="drawer-version" id="practice-version">v<!-- APP VERSION --></small><span class="privacy">Deine MIDI-Datei bleibt auf diesem Gerät.</span></p>
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
