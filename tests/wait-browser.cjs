@@ -10,7 +10,7 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
-function fixture(notes) {
+function fixture(notes, tempo) {
   const varint = value => {
     const bytes = [value & 127];
     while ((value >>= 7) > 0) bytes.unshift((value & 127) | 128);
@@ -19,6 +19,7 @@ function fixture(notes) {
   const events = notes.flatMap(([tick, pitch]) => [[tick, 0x90, pitch, 72], [tick + 24, 0x80, pitch, 0]])
     .sort(([a], [b]) => a - b);
   let previous = 0;
+  const tempoEvent = tempo ? [0, 0xff, 0x51, 3, tempo >> 16, (tempo >> 8) & 255, tempo & 255] : [];
   const track = events.flatMap(([tick, ...message]) => {
     const delta = tick - previous;
     previous = tick;
@@ -26,9 +27,9 @@ function fixture(notes) {
   });
   track.push(0, 0xff, 0x2f, 0);
   const length = Buffer.alloc(4);
-  length.writeUInt32BE(track.length);
+  length.writeUInt32BE(tempoEvent.length + track.length);
   return Buffer.concat([Buffer.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107]),
-    length, Buffer.from(track)]);
+    length, Buffer.from([...tempoEvent, ...track])]);
 }
 
 async function open(t, notes, width = 1280, context) {
@@ -549,6 +550,22 @@ test('MIDI dropped while hidden or unfocused is diagnosed once per episode', asy
   assert.equal(await count(page), '2 / 3', 'after recovery the matcher accepts the chord again');
 });
 
+test('opening a different score with the same cue shapes does not inherit held attacks', async t => {
+  const notes = [[0, 60], [0, 69], [192, 74]];
+  const page = await open(t, notes, 390);
+  await page.locator('[data-pace="free"]').click();
+  await down(page, 60);
+  assert.equal(await count(page), '0 / 2');
+
+  await page.locator('#file').setInputFiles({ name: 'Other.mid', mimeType: 'audio/midi', buffer: fixture(notes, 600000) });
+  await page.locator('#piece-title').filter({ hasText: 'Other' }).waitFor();
+  await down(page, 69);
+  assert.equal(await count(page), '0 / 2', 'the other score requires its own first attack');
+  await up(page, 60);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 2');
+});
+
 test('a scroll correction between chord attacks completes the chord at the settle', async t => {
   const page = await open(t, [[0, 53], [192, 60], [192, 69], [384, 74]], 1024);
   await page.locator('[data-pace="free"]').click();
@@ -571,6 +588,140 @@ test('a scroll correction between chord attacks completes the chord at the settl
   await down(page, 74);
   assert.equal(await count(page), '3 / 3');
 });
+
+const scrollChord = [[0, 53], [192, 60], [192, 69], [384, 74]];
+
+async function scrollDuringChord(page, strokes, outcome = 'same cue', pixels = 7) {
+  return page.evaluate(({ strokes, outcome, pixels }) => {
+    const scroller = document.querySelector('.stream-pan');
+    const before = scroller.scrollLeft;
+    scroller.scrollLeft -= pixels;
+    const offset = scroller.scrollLeft - before;
+    scroller.dispatchEvent(new Event('scroll'));
+    for (const data of strokes) window.stroke('A', ...data);
+    const midCount = document.getElementById('count').textContent;
+    const midHeld = document.querySelectorAll('#keyboard .is-down').length;
+    // Keep this synchronous so native scrollend cannot overtake the focus change.
+    if (outcome === 'different cue') scroller.scrollLeft = 0;
+    if (outcome === 'focus lost') window.dispatchEvent(new Event('blur'));
+    scroller.dispatchEvent(new Event('scrollend'));
+    return { offset, midCount, midHeld };
+  }, { strokes, outcome, pixels });
+}
+
+test('a same-cue scroll cannot credit a timed chord played too early', async t => {
+  const page = await open(t, scrollChord, 1024);
+  await page.locator('[data-pace="timed"]').click();
+  await down(page, 53);
+  await up(page, 53);
+  await page.clock.runFor(875); // The next cue is at 1000 ms, outside the 70 ms grace window.
+  await down(page, 60);
+  assert.ok((await scrollDuringChord(page, [[0x90, 69, 72]])).offset < 0);
+  assert.equal(await count(page), '1 / 3');
+  await page.clock.runFor(350);
+  assert.equal(await count(page), '1 / 3', 'an overly early chord is not latched for the cue');
+  await up(page, 69);
+  await down(page, 69);
+  assert.equal(await count(page), '2 / 3', 'an on-time attack can still complete the chord');
+});
+
+test('a timed chord played within the grace window during a scroll waits for its cue', async t => {
+  const page = await open(t, scrollChord, 1024);
+  await page.locator('[data-pace="timed"]').click();
+  await down(page, 53);
+  await up(page, 53);
+  await page.clock.runFor(975);
+  await down(page, 60);
+  assert.ok((await scrollDuringChord(page, [[0x90, 69, 72]], 'same cue', 1)).offset < 0);
+  assert.equal(await count(page), '1 / 3');
+  await page.clock.runFor(250);
+  assert.equal(await count(page), '2 / 3');
+});
+
+for (const pace of ['timed', 'free']) {
+  test(`a same-cue rewind keeps the cursor at the scrubbed position (${pace})`, async t => {
+    const page = await open(t, scrollChord, 1024);
+    await page.locator(`[data-pace="${pace}"]`).click();
+    await down(page, 53);
+    await up(page, 53);
+    await page.clock.runFor(1100);
+    const { left, settled } = await page.locator('.stream-pan').evaluate(scroller => {
+      scroller.scrollLeft = 10;
+      const left = scroller.scrollLeft;
+      scroller.dispatchEvent(new Event('scroll'));
+      window.stroke('A', 0x90, 60, 72);
+      window.stroke('A', 0x90, 69, 72);
+      window.stroke('A', 0x80, 60, 0);
+      window.stroke('A', 0x80, 69, 0);
+      scroller.dispatchEvent(new Event('scrollend'));
+      return { left, settled: scroller.scrollLeft };
+    });
+    assert.equal(await count(page), pace === 'timed' ? '1 / 3' : '2 / 3');
+    assert.equal(settled, left, 'settling must not skip the preceding rest');
+    if (pace === 'timed') {
+      await page.clock.runFor(1100);
+      assert.equal(await count(page), '1 / 3', 'the rewound chord was too early');
+      await down(page, 60);
+      await down(page, 69);
+      assert.equal(await count(page), '2 / 3');
+    }
+  });
+}
+
+test('a scrub into the trailing rest cannot credit the next loop iteration', async t => {
+  const page = await open(t, [[96, 60], [192, 65], [384, 67]], 1024);
+  await page.locator('[data-pace="timed"]').click();
+  await loopTo(page, 1);
+  await page.clock.runFor(600);
+  await page.locator('.stream-pan').evaluate(scroller => {
+    const hit = document.querySelector('.measure-hit[data-bar="0"]');
+    const start = Number(hit.dataset.xStart);
+    const px = start + (Number(hit.dataset.xEnd) - start) * .85;
+    const guide = document.querySelector('.stream-guide').getBoundingClientRect();
+    const zoom = scroller.getBoundingClientRect().width / scroller.clientWidth;
+    scroller.scrollLeft += (hit.getBoundingClientRect().left - guide.left) / zoom + px - start;
+    scroller.dispatchEvent(new Event('scroll'));
+    window.stroke('A', 0x90, 60, 72);
+    window.stroke('A', 0x80, 60, 0);
+    scroller.dispatchEvent(new Event('scrollend'));
+  });
+  assert.equal(await count(page), '0 / 2');
+  await page.clock.runFor(1800);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 2', await page.locator('#last').textContent());
+});
+
+test('changing MIDI input discards early attacks buffered on the old port', async t => {
+  const page = await open(t, [[0, 60], [0, 64], [96, 60], [96, 67], [192, 69]]);
+  await page.locator('[data-pace="timed"]').click();
+  await down(page, 60);
+  await down(page, 64);
+  await up(page, 64);
+  await down(page, 67);
+  assert.match(await page.locator('#last').textContent(), /wartet auf den Einsatz/);
+  await page.locator('#midi-box summary').click();
+  await page.locator('#midi-picker').selectOption('B');
+  await down(page, 60, 'B');
+  await down(page, 67, 'B');
+  await page.clock.runFor(550);
+  assert.equal(await count(page), '1 / 3');
+});
+
+for (const outcome of ['same cue', 'different cue', 'focus lost']) {
+  test(`a chord released during scrolling is credited only on the same live cue (${outcome})`, async t => {
+    const page = await open(t, scrollChord, 1024);
+    await page.locator('[data-pace="free"]').click();
+    await down(page, 53);
+    await up(page, 53);
+    await page.clock.runFor(875);
+    await down(page, 60);
+    const { offset, midCount, midHeld } = await scrollDuringChord(page, [[0x90, 69, 72], [0x80, 60, 0], [0x80, 69, 0]], outcome);
+    assert.ok(offset < 0);
+    assert.equal(midCount, '1 / 3', 'nothing advances while the notation is moving');
+    assert.equal(midHeld, 0);
+    assert.equal(await count(page), outcome === 'same cue' ? '2 / 3' : outcome === 'different cue' ? '0 / 3' : '1 / 3');
+  });
+}
 
 test('a keyboard-pane redraw before the native scroll event preserves the exact Tempo start at 390px', async t => {
   const page = await open(t, [[0, 60], [384, 65], [768, 67], [1152, 69]], 390);

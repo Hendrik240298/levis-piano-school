@@ -38,7 +38,7 @@
   let view = defaultProfile.view, pace = defaultProfile.pace, viewBar = 0, stream;
   let split = defaultProfile.split, keysTop = defaultProfile.keysTop, draggingPanes = false;
   let userZoom = defaultProfile.zoom, paneContent = 0, baseCur = 1;
-  let panning = false, panTimer = 0;
+  let panning = false, panTimer = 0, panWait = null;
   let loop = null, picking = null, span;
   let atMs = 0, origin = 0, running = false, raf = 0;
   let tempoRate = defaultProfile.rate;
@@ -258,6 +258,13 @@
     clearTimeout(panTimer);
     panTimer = 0;
     panning = false;
+    panWait = null;
+  }
+
+  function clearPracticeInput() {
+    practice?.clearInput();
+    buffered = false;
+    if (panWait) panWait.ready = panWait.buffered = false;
   }
 
   function schedulePanEnd() {
@@ -273,6 +280,13 @@
     drawn.knownLeft = left;
     if (!panning) {
       panning = true;
+      const cue = mode === 'wait' && !picking ? target() : null;
+      if (cue) {
+        const cueMs = score.clock.toMs(cue.raw);
+        // A trailing rest targets the *next* occurrence of the first cue.
+        panWait = { practice, cueMs, wraps: !!loop && atMs > cueMs,
+          due: travel ? travelStart + travel.duration : -Infinity, buffered, ready: false };
+      }
       stop(false);
       finished = false;
       feedback = 'waiting';
@@ -300,8 +314,9 @@
   function commitPan() {
     samplePan();
     if (!panning) return;
+    const attempt = panWait;
     cancelPan();
-    if (mode === 'wait' && !picking) reseedWait(cursorBar(), true, true, 'scrub');
+    if (mode === 'wait' && !picking) reseedWait(cursorBar(), true, true, 'scrub', attempt);
     if (!picking) checkpoint();
     return true;
   }
@@ -428,7 +443,7 @@
     } } }));
   }
 
-  function reseedWait(bar, exact = false, animate = true, origin = 'reseed') {
+  function reseedWait(bar, exact = false, animate = true, origin = 'reseed', attempt = null) {
     cancelTravel();
     waitRound = 0;
     const steps = Piano.stepsFor(score, hand).filter(step => !loop || (step.bar >= loop.first && step.bar <= loop.last));
@@ -441,31 +456,40 @@
     }
     const prior = practice, next = index < 0 ? steps.length : index;
     practice = new Piano.Practice(steps, next);
-    // A scroll correction or redraw can reseed the very cue the player is
-    // still holding keys for. Those attacks already happened at this cue;
-    // forgetting them stalls a complete chord until it is struck again.
-    let adopted = false;
-    if (mode === 'wait' && !picking && prior && next < steps.length && prior.position === next
+    // Only a scrub can preserve input. A new score, seek, or mode change
+    // may have identical cue shapes but starts a fresh attempt.
+    const adopted = !!attempt && attempt.practice === prior && next < steps.length && prior.position === next
+      && attempt.wraps === (waitRound > 0)
       && prior.steps.length === steps.length
       && prior.steps.every((step, i) => step.bar === steps[i].bar && step.tick === steps[i].tick
-        && step.pitches.join() === steps[i].pitches.join())) {
-      practice.adoptInput(prior);
-      adopted = true;
-      // Attacks recorded while the correction was still moving belong to this
-      // cue; if they complete it, the chord was struck — credit it and carry on.
-      const settled = practice.confirm();
-      if (settled === 'advance' || settled === 'done') {
-        if (loop && settled === 'done') { practice.position = 0; waitRound = 1; }
-        else if (settled === 'done') { finished = true; feedback = 'done'; }
-        checkpoint();
-      }
-    }
+        && step.pitches.join() === steps[i].pitches.join());
+    if (adopted) practice.adoptInput(prior);
     // Uncredited attacks or a buffered early note are what a reset can lose.
-    if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued))
+    if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued || attempt?.ready))
       diagnoseReset(origin, prior, adopted);
     if (!exact && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
     waitTime = atMs;
-    if (animate && exact && mode === 'wait' && target() && (waitRound || tick + 0.00001 < target().raw)) followTarget(performance.now());
+    const cue = target();
+    const needsTravel = animate && exact && mode === 'wait' && cue && (waitRound || tick + 0.00001 < cue.raw);
+    const creditAtSettle = adopted && (attempt.ready ? pace === 'free' || !needsTravel : attempt.buffered && !needsTravel);
+    if (creditAtSettle) {
+      // The complete on-time chord was already proven while moving. Note-off
+      // updates the held keys, but must not undo that completed attack.
+      const settled = attempt.ready ? practice.advance(cue) : practice.confirmBuffered();
+      if (settled === 'advance' || settled === 'done') {
+        waitAnswer(settled, performance.now());
+        return;
+      }
+    }
+    if (needsTravel) {
+      followTarget(performance.now());
+      if (adopted) {
+        buffered = attempt.buffered || attempt.ready;
+        // Even a chord completed on time must wait if the cursor is rewound
+        // before settle. Reuse the normal timed latch, including after note-off.
+        if (attempt.ready) practice.queued = practice.position;
+      }
+    }
   }
 
   function stop(parkWait = true) {
@@ -824,19 +848,34 @@
     // notation is still moving are recorded for that cue (never advancing), and
     // a correction settling on the same cue adopts them as its own input.
     if (mode === 'wait' && !picking && target()) {
-      const remaining = updateTravel(now);
+      // Rewinding during a scrub cannot make the rest disappear, and a
+      // forward correction cannot make an originally early attack on time.
+      const remaining = panWait ? Math.max(0, panWait.due - now, panWait.cueMs - atMs
+        + (panWait.wraps ? span.end - span.start : 0)) : updateTravel(now);
       for (const event of events) if (target()) {
         const bar = target().bar + 1;
         const position = Math.round(atMs);
+        const status = event.data[0] & 0xf0;
+        if (status === 0xb0 && (event.data[1] === 120 || event.data[1] === 123)) {
+          buffered = false;
+          if (panWait) panWait.ready = panWait.buffered = false;
+        }
         // What the app demanded at this instant; the evidence that lets a
         // later review tell a player's wrong note from a matcher bug.
-        const expected = (event.data[0] & 0xf0) === 0x90 && event.data[2] > 0 ? target().pitches.slice() : null;
+        const expected = status === 0x90 && event.data[2] > 0 ? target().pitches.slice() : null;
         result = practice.message(event.data, event.source, !panning && (pace === 'free' || remaining === 0));
         matched?.set(event, { bar, result, position, expected });
         if (result === 'early') {
           // A correct overlapping attack is remembered until the cue, even if both keys are released meanwhile.
-          buffered = buffered || remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
-          feedback = buffered ? 'waiting' : 'early';
+          const eligible = remaining <= EARLY_WINDOW_MS || practice.hasLegatoOverlap();
+          if (panWait) {
+            panWait.ready ||= pace === 'free' || remaining === 0;
+            panWait.buffered ||= eligible;
+            feedback = panWait.ready || panWait.buffered ? 'waiting' : 'early';
+          } else {
+            buffered ||= eligible;
+            feedback = buffered ? 'waiting' : 'early';
+          }
         } else waitAnswer(result, now);
       }
     }
@@ -1366,7 +1405,7 @@
     if (removed) {
       midiNotes.clear();
       if (practiceActive()) {
-        practice.clearInput();
+        clearPracticeInput();
         if (!finished) feedback = 'waiting';
         paint();
       }
@@ -1382,7 +1421,7 @@
   $('midi-picker').addEventListener('change', e => {
     midiChoice = e.target.value;
     midiNotes.clear();
-    practice?.clearInput();
+    clearPracticeInput();
     last = '';
     if (!finished) feedback = 'waiting';
     refreshMidiInputs();
@@ -1480,13 +1519,13 @@
     if (pinch) { pinch = null; commitZoom(); } // keep the engraved state consistent with what was shown
     pinchPointers.clear();
     for (const button of keyButtons.values()) button.classList.remove('pressed');
-    if (practiceActive()) { diagnoseReset('blur', practice, null); practice.clearInput(); paint(); }
+    if (practiceActive()) { diagnoseReset('blur', practice, null); clearPracticeInput(); paint(); }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden || !practiceActive()) return;
     diagnoseReset('hidden', practice, null);
     midiNotes.clear();
-    practice.clearInput();
+    clearPracticeInput();
     if (running || travel) {
       const wasTraveling = !!travel;
       stop();
