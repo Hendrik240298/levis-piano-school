@@ -44,6 +44,8 @@
   let tempoRate = defaultProfile.rate;
   let audio, audioSpan, audioPosition, listening = false, audioOffset = 0, listenRequest = 0;
   const EARLY_WINDOW_MS = 70;
+  const FREE_SCROLL_NOISE_PX = 3;
+  const PAN_SETTLE_MS = 160;
   // One diagnostics line per hidden/focus episode, not one per dropped stroke.
   let midiDropReason = '';
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
@@ -187,7 +189,7 @@
     drawn = {
       cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.querySelector('.zoom-page') ?? elScore.firstElementChild,
       strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'),
-      stream, knownLeft: 0,
+      stream, knownLeft: 0, panDrift: 0, lastNudge: -Infinity,
     };
     if (drawn.scroller) {
       const scroller = drawn.scroller;
@@ -261,6 +263,7 @@
     panTimer = 0;
     panning = false;
     panWait = null;
+    if (drawn) drawn.panDrift = 0;
   }
 
   function clearPracticeInput() {
@@ -271,15 +274,26 @@
 
   function schedulePanEnd() {
     clearTimeout(panTimer);
-    panTimer = setTimeout(settlePan, 160);
+    panTimer = setTimeout(settlePan, PAN_SETTLE_MS);
   }
 
   function samplePan(scroller = drawn?.scroller) {
     if (!scroller || scroller !== drawn?.scroller || drawn.stream !== stream
       || !practiceActive() || paneScore.hidden || view !== 'scroll') return;
     const left = scroller.scrollLeft;
-    if (Math.abs(left - drawn.knownLeft) < 0.5) return;
+    const delta = left - drawn.knownLeft;
+    if (Math.abs(delta) < 0.5) return;
     drawn.knownLeft = left;
+    // At Free pace the visual cursor can trail behind accepted cues. A tiny
+    // displacement must not turn its position into a seek that replays them.
+    if (!panning && mode === 'wait' && pace === 'free' && !picking) {
+      const now = performance.now();
+      // Follow can repaint scrollLeft between user increments. Keep the
+      // gesture's signed movement separately, without counting our own writes.
+      drawn.panDrift = now - drawn.lastNudge < PAN_SETTLE_MS ? drawn.panDrift + delta : delta;
+      drawn.lastNudge = now;
+      if (Math.abs(drawn.panDrift) < FREE_SCROLL_NOISE_PX) return;
+    }
     if (!panning) {
       panning = true;
       const cue = mode === 'wait' && !picking ? target() : null;
@@ -440,8 +454,10 @@
   // what triggered the reset, which cue it hit, and whether held attacks survived.
   function diagnoseReset(from, prior, adopted) {
     const cue = prior?.steps?.[prior.position];
+    const next = practice?.steps[practice.position];
     document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'wait-reset', detail: {
       from, adopted, bar: cue?.bar ?? null, tick: cue?.tick ?? null,
+      nextBar: next?.bar ?? null, nextTick: next?.tick ?? null, cursorMs: Math.round(atMs),
       fresh: prior?.fresh.size ?? 0, holding: prior?.holding.size ?? 0,
     } } }));
   }
@@ -467,8 +483,9 @@
       && prior.steps.every((step, i) => step.bar === steps[i].bar && step.tick === steps[i].tick
         && step.pitches.join() === steps[i].pitches.join());
     if (adopted) practice.adoptInput(prior);
-    // Uncredited attacks or a buffered early note are what a reset can lose.
-    if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued || attempt?.ready))
+    // Record discarded input as well as a scrub that rewinds credited progress.
+    if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued || attempt?.ready
+      || (attempt && next < prior.position)))
       diagnoseReset(origin, prior, adopted);
     if (!exact && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
     waitTime = atMs;

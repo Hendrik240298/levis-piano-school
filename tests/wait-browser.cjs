@@ -848,3 +848,91 @@ test('a timed seek into the loop’s trailing rest reaches the next repetition',
   await down(page, 60);
   assert.equal(await count(page), '1 / 2');
 });
+
+for (const movement of [0, -2, 2, 3, 12, 'slow']) test(`Free Wait keeps credited loop progress only through incidental scroll (${movement})`, async t => {
+  const page = await open(t, [[0, 52], [2688, 60], [3072, 65], [3456, 70]]);
+  await page.locator('[data-pace="free"]').click();
+  await loopTo(page, 10);
+  const first = page.locator('#loop-from');
+  await first.fill('8');
+  await first.press('Tab');
+  await jump(page, 8);
+  assert.equal(await count(page), '0 / 3');
+  await down(page, 60);
+  await up(page, 60);
+  await page.clock.runFor(450);
+  await down(page, 65);
+  await up(page, 65);
+  assert.equal(await count(page), '2 / 3');
+  assert.equal(await bar(page), '8', 'the display is still travelling to the credited cue');
+
+  if (movement === 'slow') {
+    await page.locator('.stream-pan').evaluate(node => {
+      node.scrollLeft += 2;
+      node.dispatchEvent(new Event('scroll'));
+    });
+    await page.clock.runFor(64);
+    assert.equal(await count(page), '2 / 3', 'one tiny displacement has not started a seek');
+  }
+  const replay = await page.locator('.stream-pan').evaluate((node, movement) => {
+    const resets = [];
+    document.addEventListener('piano:diagnostic', event => {
+      if (event.detail.type === 'wait-reset') resets.push(event.detail.detail);
+    });
+    const before = node.scrollLeft;
+    node.scrollLeft += movement;
+    const moved = node.scrollLeft - before;
+    node.dispatchEvent(new Event('scroll'));
+    node.dispatchEvent(new Event('scrollend'));
+    const currentCount = () => document.getElementById('count').textContent;
+    const settled = currentCount();
+    window.stroke('A', 0x90, 70, 72);
+    return { moved, settled, progress: currentCount(), feedback: document.getElementById('last').textContent, resets };
+  }, movement === 'slow' ? 2 : movement);
+  assert.equal(replay.moved, movement === 'slow' ? 2 : movement);
+  if (movement === 3 || movement === 12 || movement === 'slow') {
+    assert.equal(replay.settled, '1 / 3', 'meaningful scrub uses the selected position');
+    assert.equal(replay.progress, '1 / 3');
+    assert.match(replay.feedback, /nicht erwartet/);
+    assert.deepEqual(replay.resets.map(r => [r.from, r.adopted, r.bar, r.nextBar, r.fresh]), [['scrub', false, 9, 8, 0]]);
+  } else {
+    assert.equal(replay.settled, '2 / 3');
+    assert.equal(replay.progress, '0 / 3', 'the last cue wraps the loop once');
+    assert.match(replay.feedback, /angenommen/);
+    assert.deepEqual(replay.resets, []);
+  }
+});
+
+test('an explicit bar jump still starts a fresh Free Wait attempt', async t => {
+  const page = await open(t, [[0, 60], [384, 65], [768, 70]]);
+  await page.locator('[data-pace="free"]').click();
+  await loopTo(page, 3);
+  await down(page, 60);
+  await up(page, 60);
+  await down(page, 65);
+  await up(page, 65);
+  assert.equal(await count(page), '2 / 3');
+
+  await jump(page, 1);
+  assert.equal(await count(page), '0 / 3');
+  await down(page, 70);
+  assert.equal(await count(page), '0 / 3', 'the previous next cue may not advance after the jump');
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 3', 'the new attempt needs a fresh matching note');
+});
+
+test('a changing chord does not reuse a released key when a mirror misses note-off', async t => {
+  const page = await open(t, [[0, 60], [96, 60], [96, 67], [192, 74]]);
+  await page.locator('[data-pace="free"]').click();
+  await down(page, 60);
+  await down(page, 60, 'B', 1);
+  await up(page, 60);
+  await down(page, 67);
+  assert.equal(await count(page), '1 / 3', 'only the new pitch is physically held');
+  await down(page, 60);
+  assert.equal(await count(page), '2 / 3', 'the real re-strike completes the chord');
+  await up(page, 60, 'B', 1);
+  assert.equal(await held(page, 60), 1, 'a stale mirror release does not release the newer strike');
+  await up(page, 60);
+  assert.equal(await held(page, 60), 0);
+});

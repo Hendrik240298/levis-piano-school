@@ -640,9 +640,10 @@ test('ignores the same keyboard event arriving concurrently over several MIDI in
   const [attack] = input.route([0x90, 60, 72], 'midi:A', 100);
   assert.equal(input.route([0x90, 60, 72], 'midi:B', 101).length, 0);
   assert.equal(input.route([0x90, 60, 72], 'midi:C', 102).length, 0);
-  assert.equal(input.route([0x80, 60, 0], 'midi:A', 550).length, 0);
+  assert.equal(input.route([0x80, 60, 0], 'midi:A', 550)[0].source, attack.source);
+  assert.equal(input.heldPitches().length, 0);
   assert.equal(input.route([0x80, 60, 0], 'midi:B', 551).length, 0);
-  assert.equal(input.route([0x80, 60, 0], 'midi:C', 552)[0].source, attack.source);
+  assert.equal(input.route([0x80, 60, 0], 'midi:C', 552).length, 0);
   assert.equal(input.route([0x90, 62, 72], 'midi:B', 600).length, 1);
   assert.equal(input.route([0x90, 60, 72], 'midi:A', 601).length, 1);
   assert.equal(input.route([0x90, 60, 72], 'midi:B', 700).length, 1);
@@ -683,12 +684,48 @@ test('a late mirror release cannot clear a newer strike from another port', () =
   const input = new (lib().MidiNotes)();
   const [first] = input.route([0x90, 60, 72], 'midi:A', 100);
   input.route([0x90, 60, 72], 'midi:B', 101);
-  input.route([0x80, 60, 0], 'midi:B', 120);
+  assert.equal(input.route([0x80, 60, 0], 'midi:B', 120)[0].source, first.source);
   const [repeat] = input.route([0x90, 60, 72], 'midi:B', 140);
   assert.notEqual(repeat.source, first.source);
-  assert.equal(input.route([0x80, 60, 0], 'midi:A', 141)[0].source, first.source);
+  assert.equal(input.route([0x80, 60, 0], 'midi:A', 141).length, 0);
   assert.equal(input.route([0x90, 60, 72], 'midi:A', 142).length, 0);
   assert.deepEqual([...input.heldPitches()], [60]);
-  input.route([0x80, 60, 0], 'midi:A', 150);
-  assert.equal(input.route([0x80, 60, 0], 'midi:B', 151)[0].source, repeat.source);
+  assert.equal(input.route([0x80, 60, 0], 'midi:A', 150)[0].source, repeat.source);
+  assert.equal(input.route([0x80, 60, 0], 'midi:B', 151).length, 0);
+});
+
+for (const [first, mirror] of [['midi:A', 'midi:B'], ['midi:B', 'midi:A']]) {
+  test(`another attack on ${mirror} recovers from its missing mirror release`, () => {
+    const input = new (lib().MidiNotes)();
+    const on = (source, at) => input.route([0x90, 60, 72], source, at);
+    const off = (source, at) => input.route([0x80, 60, 0], source, at);
+    const [old] = on(first, 100);
+    assert.equal(on(mirror, 101).length, 0);
+    assert.equal(off(first, 150)[0]?.source, old.source);
+    const [repeat] = on(first, 170);
+    assert.notEqual(repeat.source, old.source);
+    assert.equal(on(mirror, 171).length, 0);
+    assert.equal(off(mirror, 190)[0]?.source, repeat.source, 'the other port can supply the next release');
+    assert.equal(input.heldPitches().length, 0);
+
+    const [only] = on(first, 200);
+    assert.notEqual(only.source, repeat.source, 'a strike only delivered on the stale port still counts');
+    assert.equal(off(first, 250)[0]?.source, only.source);
+  });
+}
+
+for (const control of [120, 123]) test(`CC${control} resets only its own mirror`, () => {
+  const p = lib();
+  const input = new p.MidiNotes();
+  const practice = new p.Practice([{ pitches: [60] }, { pitches: [60, 67] }, { pitches: [60, 74] }]);
+  const send = (data, source, at) => input.route(data, source, at).forEach(event => practice.message(event.data, event.source));
+  send([0x90, 60, 72], 'midi:A', 100);
+  send([0x90, 60, 72], 'midi:B', 101);
+  send([0xb0, control, 0], 'midi:A', 140);
+  assert.deepEqual([...input.heldPitches()], [60]);
+  send([0x90, 67, 72], 'midi:B', 160);
+  assert.equal(practice.position, 2, 'the key is still held through the healthy mirror');
+  send([0x80, 60, 0], 'midi:B', 180);
+  send([0x90, 74, 72], 'midi:B', 200);
+  assert.equal(practice.position, 2, 'the healthy mirror’s later release really frees the key');
 });

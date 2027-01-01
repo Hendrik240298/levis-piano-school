@@ -103,7 +103,7 @@ dialog.bar-picker{position:fixed;inset:auto;top:var(--bar-picker-top,50%);left:v
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.13.1</small>
+    <small class="hosted-version" id="hosted-version">v1.13.2</small>
   </div>
 </section>
 <main class="app">
@@ -649,24 +649,30 @@ const Piano = (() => {
       const kind = data[0] & 0xf0, channel = data[0] & 15, pitch = data[1];
       const prefix = `${JSON.stringify(source)}:${channel}:`, key = prefix + pitch;
       const events = [];
-      const release = key => {
+      const release = (key, portReset = false) => {
         const press = this.ports.get(key);
         if (!press) return;
         this.ports.delete(key);
-        // Do not match any new strikes to this press once a paired port has released it.
-        press.releasing = true;
-        if (--press.down === 0) {
+        press.down--;
+        // An actual note-off frees the shared key. An all-notes-off reset
+        // only withdraws this port's report, not any other still-held copy.
+        if (!press.released && (!portReset || press.down === 0)) {
+          press.released = true;
           this.presses.delete(press);
           events.push({ data: [0x80 + press.channel, press.pitch, 0], source: press.id });
         }
       };
       if (kind === 0x90 && data[2] > 0) {
-        if (this.ports.has(key)) return events;
+        const prior = this.ports.get(key);
+        if (prior && !prior.released) return events;
+        // Keep a released mapping for late note-off only until a new note-on
+        // on that port. MIDI then describes the new strike for that port/key.
+        if (prior) prior.down--;
         // Match nearby copies of one attack, but pair every release with its own port and channel.
-        let press = [...this.presses].find(p => !p.releasing && p.pitch === pitch
+        let press = [...this.presses].find(p => p.pitch === pitch
           && now - p.at <= 80 && !p.sources.has(source));
         if (!press) {
-          press = { id: `midi:press:${this.next++}`, sources: new Set(), at: now, channel, pitch, down: 0 };
+          press = { id: `midi:press:${this.next++}`, sources: new Set(), at: now, channel, pitch, released: false, down: 0 };
           this.presses.add(press);
           events.push({ data, source: press.id });
         }
@@ -676,7 +682,7 @@ const Piano = (() => {
       } else if (kind === 0x80 || kind === 0x90) release(key);
       else if (kind === 0xb0) {
         if (pitch === 120 || pitch === 123) {
-          for (const key of this.ports.keys()) if (key.startsWith(prefix)) release(key);
+          for (const key of this.ports.keys()) if (key.startsWith(prefix)) release(key, true);
         }
         events.push({ data, source });
       }
@@ -1470,6 +1476,8 @@ globalThis.ReferenceAudio = (() => {
   let tempoRate = defaultProfile.rate;
   let audio, audioSpan, audioPosition, listening = false, audioOffset = 0, listenRequest = 0;
   const EARLY_WINDOW_MS = 70;
+  const FREE_SCROLL_NOISE_PX = 3;
+  const PAN_SETTLE_MS = 160;
   // One diagnostics line per hidden/focus episode, not one per dropped stroke.
   let midiDropReason = '';
   let travel = null, travelStart = 0, travelRaf = 0, buffered = false;
@@ -1613,7 +1621,7 @@ globalThis.ReferenceAudio = (() => {
     drawn = {
       cursor: elScore.querySelector('.tempo-cursor, .stream-guide'), line: elScore.querySelector('.zoom-page') ?? elScore.firstElementChild,
       strip: elScore.querySelector('.stream-strip'), scroller: elScore.querySelector('.stream-pan'),
-      stream, knownLeft: 0,
+      stream, knownLeft: 0, panDrift: 0, lastNudge: -Infinity,
     };
     if (drawn.scroller) {
       const scroller = drawn.scroller;
@@ -1687,6 +1695,7 @@ globalThis.ReferenceAudio = (() => {
     panTimer = 0;
     panning = false;
     panWait = null;
+    if (drawn) drawn.panDrift = 0;
   }
 
   function clearPracticeInput() {
@@ -1697,15 +1706,26 @@ globalThis.ReferenceAudio = (() => {
 
   function schedulePanEnd() {
     clearTimeout(panTimer);
-    panTimer = setTimeout(settlePan, 160);
+    panTimer = setTimeout(settlePan, PAN_SETTLE_MS);
   }
 
   function samplePan(scroller = drawn?.scroller) {
     if (!scroller || scroller !== drawn?.scroller || drawn.stream !== stream
       || !practiceActive() || paneScore.hidden || view !== 'scroll') return;
     const left = scroller.scrollLeft;
-    if (Math.abs(left - drawn.knownLeft) < 0.5) return;
+    const delta = left - drawn.knownLeft;
+    if (Math.abs(delta) < 0.5) return;
     drawn.knownLeft = left;
+    // At Free pace the visual cursor can trail behind accepted cues. A tiny
+    // displacement must not turn its position into a seek that replays them.
+    if (!panning && mode === 'wait' && pace === 'free' && !picking) {
+      const now = performance.now();
+      // Follow can repaint scrollLeft between user increments. Keep the
+      // gesture's signed movement separately, without counting our own writes.
+      drawn.panDrift = now - drawn.lastNudge < PAN_SETTLE_MS ? drawn.panDrift + delta : delta;
+      drawn.lastNudge = now;
+      if (Math.abs(drawn.panDrift) < FREE_SCROLL_NOISE_PX) return;
+    }
     if (!panning) {
       panning = true;
       const cue = mode === 'wait' && !picking ? target() : null;
@@ -1866,8 +1886,10 @@ globalThis.ReferenceAudio = (() => {
   // what triggered the reset, which cue it hit, and whether held attacks survived.
   function diagnoseReset(from, prior, adopted) {
     const cue = prior?.steps?.[prior.position];
+    const next = practice?.steps[practice.position];
     document.dispatchEvent(new CustomEvent('piano:diagnostic', { detail: { type: 'wait-reset', detail: {
       from, adopted, bar: cue?.bar ?? null, tick: cue?.tick ?? null,
+      nextBar: next?.bar ?? null, nextTick: next?.tick ?? null, cursorMs: Math.round(atMs),
       fresh: prior?.fresh.size ?? 0, holding: prior?.holding.size ?? 0,
     } } }));
   }
@@ -1893,8 +1915,9 @@ globalThis.ReferenceAudio = (() => {
       && prior.steps.every((step, i) => step.bar === steps[i].bar && step.tick === steps[i].tick
         && step.pitches.join() === steps[i].pitches.join());
     if (adopted) practice.adoptInput(prior);
-    // Uncredited attacks or a buffered early note are what a reset can lose.
-    if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued || attempt?.ready))
+    // Record discarded input as well as a scrub that rewinds credited progress.
+    if (mode === 'wait' && !picking && prior && (prior.fresh.size || prior.queued || attempt?.ready
+      || (attempt && next < prior.position)))
       diagnoseReset(origin, prior, adopted);
     if (!exact && mode === 'wait' && target()) atMs = score.clock.toMs(target().raw);
     waitTime = atMs;

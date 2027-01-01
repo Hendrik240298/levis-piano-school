@@ -385,24 +385,30 @@ const Piano = (() => {
       const kind = data[0] & 0xf0, channel = data[0] & 15, pitch = data[1];
       const prefix = `${JSON.stringify(source)}:${channel}:`, key = prefix + pitch;
       const events = [];
-      const release = key => {
+      const release = (key, portReset = false) => {
         const press = this.ports.get(key);
         if (!press) return;
         this.ports.delete(key);
-        // Do not match any new strikes to this press once a paired port has released it.
-        press.releasing = true;
-        if (--press.down === 0) {
+        press.down--;
+        // An actual note-off frees the shared key. An all-notes-off reset
+        // only withdraws this port's report, not any other still-held copy.
+        if (!press.released && (!portReset || press.down === 0)) {
+          press.released = true;
           this.presses.delete(press);
           events.push({ data: [0x80 + press.channel, press.pitch, 0], source: press.id });
         }
       };
       if (kind === 0x90 && data[2] > 0) {
-        if (this.ports.has(key)) return events;
+        const prior = this.ports.get(key);
+        if (prior && !prior.released) return events;
+        // Keep a released mapping for late note-off only until a new note-on
+        // on that port. MIDI then describes the new strike for that port/key.
+        if (prior) prior.down--;
         // Match nearby copies of one attack, but pair every release with its own port and channel.
-        let press = [...this.presses].find(p => !p.releasing && p.pitch === pitch
+        let press = [...this.presses].find(p => p.pitch === pitch
           && now - p.at <= 80 && !p.sources.has(source));
         if (!press) {
-          press = { id: `midi:press:${this.next++}`, sources: new Set(), at: now, channel, pitch, down: 0 };
+          press = { id: `midi:press:${this.next++}`, sources: new Set(), at: now, channel, pitch, released: false, down: 0 };
           this.presses.add(press);
           events.push({ data, source: press.id });
         }
@@ -412,7 +418,7 @@ const Piano = (() => {
       } else if (kind === 0x80 || kind === 0x90) release(key);
       else if (kind === 0xb0) {
         if (pitch === 120 || pitch === 123) {
-          for (const key of this.ports.keys()) if (key.startsWith(prefix)) release(key);
+          for (const key of this.ports.keys()) if (key.startsWith(prefix)) release(key, true);
         }
         events.push({ data, source });
       }
