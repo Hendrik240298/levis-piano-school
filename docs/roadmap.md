@@ -1,6 +1,6 @@
 # Roadmap: persönliches Klavier-Übepult
 
-Levi’s soll am eigenen Digitalpiano drei Fragen beantworten: **Wie klingt die Stelle? Wo mache ich weiter? Welche Stelle will ich noch einmal üben?** Der Schwerpunkt liegt auf dem selbst gehosteten Übepult: eigener MIDI-Katalog, verlässlicher Wiedereinstieg und private Übungsdaten. Die einzelne HTML-Datei bleibt als einfache Offline-Variante verfügbar.
+Levi's Piano School soll den Einstieg ins Klavierspielen leicht machen und beim Üben eigener Stücke mitwachsen. Es soll am Digitalpiano einfach sein, eine Stelle anzuhören, sie zu wiederholen und am nächsten Tag dort weiterzuspielen. Der Schwerpunkt liegt auf dem selbst gehosteten Übepult mit eigenem MIDI-Katalog und privaten Übungsdaten. Die einzelne HTML-Datei bleibt als einfache Offline-Variante verfügbar. [Warum ich Levi's Piano School gebaut habe](../README.md#warum-ich-levis-piano-school-gebaut-habe)
 
 ## Diese Ausbaustufe
 
@@ -25,7 +25,7 @@ Levi’s soll am eigenen Digitalpiano drei Fragen beantworten: **Wie klingt die 
 - [ ] **Fingersatz-Regeln verbessern:** Anhand der gespeicherten Korrekturen gezielt Kosten und Grenzfälle in `src/fingering.js` nachjustieren; anschließend `FINGERING_VERSION` erhöhen, damit die Caches neu berechnet werden.
 - [ ] **Auswertung eingrenzen:** Export nach Stück und Zeitraum; optional Referenz-Ereignisse oder ein vom Nutzer bereitgestelltes MIDI beilegen. Ein kurzes Auswertungsschema für Timing, Notentreffer und wiederkehrende Stellen; Hände, Haltung und musikalischer Ausdruck nicht aus bloßen Tastendaten behaupten.
 - [ ] **Klang bei Bedarf verbessern:** einen optionalen, lokal gespeicherten Klavier-Klangsatz mit klaren Weitergaberechten oder MIDI-Ausgabe ans Digitalpiano prüfen. WAV-Export nur bei konkretem Bedarf; für das Üben reicht synchrones Anhören.
-- [ ] **Datenpflege:** persönlichen Verlauf löschen und Export/Backup wieder einlesen können, sobald echte Übungshistorie gesammelt ist. Aufbewahrung und Speichergrenzen erläutern; keine automatische Weitergabe.
+- [ ] **Datenpflege:** den JSON-Export in die App wieder einlesen können. Export und bewusstes Leeren des eigenen Übungsverlaufs gibt es bereits; ein Betreiber-Backup des gesamten Datenverzeichnisses ist ein anderer Vorgang.
 
 ## Bewusst nicht geplant
 

@@ -1,5 +1,7 @@
 # Betrieb und Update
 
+[Zur Übersicht](../README.md) · [Anleitung zum Üben](benutzung.md)
+
 Docker Compose ist der vorgesehene Betrieb für das Übepult mit Katalog und privaten Übungsdaten. Greife aus dem Heimnetz oder über ein privates VPN zu. **Den HTTP-App-Port nicht am Router weiterleiten.** Für normales Browser-Web-MIDI und den Schutz von Anmeldeschlüssel und Sitzung braucht der Browser eine vertrauenswürdige HTTPS-Adresse; ein VPN allein ändert den Browser-Ursprung nicht.
 
 ## Neuinstallation auf demselben Rechner
@@ -11,7 +13,7 @@ sudo install -d -m 0700 -o 1000 -g 1000 ./data
 ALLOW_SETUP=true docker compose up -d --build
 ```
 
-Das Beispiel ist nur auf `http://127.0.0.1:8087` erreichbar. Richte das erste Konto dort mit einem zufällig generierten, langen Zugangsschlüssel ein. Starte unmittelbar danach ohne Einrichtungsfreigabe neu:
+Das Beispiel ist nur auf `http://127.0.0.1:8087` erreichbar. Richte das erste Konto dort mit einem zufällig generierten, langen Zugangsschlüssel ein. Die App speichert Zugangsschlüssel als Hash; nach wiederholten Fehlversuchen greift eine temporäre Sperre. Starte unmittelbar nach der Einrichtung ohne Einrichtungsfreigabe neu:
 
 ```bash
 ALLOW_SETUP=false docker compose up -d
@@ -20,6 +22,8 @@ curl -fsS http://127.0.0.1:8087/api/health
 ```
 
 Der Container läuft ohne Root als UID/GID `1000:1000`. Das Host-Datenverzeichnis muss bereits existieren und für diesen Nutzer zugänglich und beschreibbar sein. Es wird nicht automatisch umgechownt. Die Compose-Variablen `PIANO_DATA_DIR`, `PIANO_BIND_IP` und `PIANO_HOST_PORT` ändern Verzeichnis und Host-Bindung; Container-Port bleibt `8086`.
+
+Danach kannst du unter **Verwaltung** weitere Konten einladen. Für einen ersten Test kannst du ein [Beispiel-MIDI](showcase/README.md#drei-stücke-zum-ausprobieren) in den leeren Katalog hochladen. Der Node-Server benötigt keinen separaten Datenbank- oder Cache-Dienst; der Zustand liegt im gebundenen Datenverzeichnis.
 
 ## Bestehenden Stack aktualisieren
 
@@ -32,9 +36,9 @@ Beim Upgrade von v1.2.0 übernimmt v1.2.1 die Einladungen in `users.json` und er
 
 ## Mutopia: Suchtreffer und Direktimport
 
-Die Suche zeigt passende Klavierfassungen mit einem MIDI-Link oder einem als MIDI gekennzeichneten Archiv. Die Suche lädt weder MIDI noch PDF. Ein Treffer ist keine Aussage darüber, dass die Datei in Levi’s importiert werden kann.
+Die Suche zeigt passende Klavierfassungen mit einem MIDI-Link oder einem als MIDI gekennzeichneten Archiv. Die Suche lädt weder MIDI noch PDF. Ein Treffer ist keine Aussage darüber, dass die Datei in die App importiert werden kann.
 
-**Hinzufügen** erscheint für jeden Mutopia-Eintrag mit genau einer direkten MIDI-Datei — unabhängig von der genannten Lizenz, dem Ausgabejahr oder einer Bearbeitung. Levi’s prüft beim Import erneut, dass die Fassung noch eine direkte MIDI bietet, und speichert erst, wenn der MIDI-Parser und der Notensatz die Datei verarbeiten können. Mutopia verbreitet jede Fassung als freien Download unter der im Eintrag genannten Lizenz (`Public Domain` oder eine Creative-Commons-Lizenz); Lizenz und Quellseite werden mit jedem importierten Stück gespeichert und auf der Katalogkachel als Link zur konkreten Ausgabe angezeigt.
+**Hinzufügen** erscheint für jeden Mutopia-Eintrag mit genau einer direkten MIDI-Datei — unabhängig von der genannten Lizenz, dem Ausgabejahr oder einer Bearbeitung. Die App prüft beim Import erneut, dass die Fassung noch eine direkte MIDI bietet, und speichert erst, wenn der MIDI-Parser und der Notensatz die Datei verarbeiten können. Mutopia verbreitet jede Fassung als freien Download unter der im Eintrag genannten Lizenz (`Public Domain` oder eine Creative-Commons-Lizenz); Lizenz und Quellseite werden mit jedem importierten Stück gespeichert und auf der Katalogkachel als Link zur konkreten Ausgabe angezeigt.
 
 Liegt die Musik nur in einem archivierten MIDI-Satz vor (etwa mehrteilige Werke), bleibt der Treffer über **Quelle öffnen** sichtbar. Die App entpackt solche Archive nicht. Der Upload bereits vorhandener MIDI-Dateien bleibt ein eigener Weg.
 
@@ -61,6 +65,8 @@ Seit v1.10.0 liegen gespeicherte Profile in `profiles.json` im selben Datenverze
 Das private Übungsprotokoll hat feste Schutzgrenzen (1 MiB pro Durchlauf, 16 MiB oder 2.048 Durchläufe pro Konto, 32 MiB Speicherreserve für den Host). Ist ein Durchlauf voll, setzt die App die Aufzeichnung in einem neuen Durchlauf fort. Ist das Konto voll, pausiert sie sichtbar; die Person kann unter **Übestatistik** ihre Sicherung herunterladen und danach den gespeicherten Verlauf ausdrücklich leeren. Alte Daten werden nie automatisch gelöscht. Der JSON-Export speichert eine auswertbare Kopie. Nur Betreiber mit Zugriff auf das Datenvolume können die Protokolldateien außerhalb der App lesen; Volume und Sicherung entsprechend schützen.
 
 Beim Entfernen eines Kontos werden dessen Übungsverlauf, Diagnose und persönliche Fingersatz-Korrekturen in `data/retired-accounts/<id>/` abgelegt. Der Server versucht das beim Löschen und nach einem Neustart erneut; schlägt die Sicherung fehl, antwortet die Verwaltung mit `202` und das Konto ist trotzdem abgemeldet und nicht mehr zugänglich. Diese Ablage wird nicht über HTTP ausgeliefert und nicht automatisch gelöscht. Operatoren können sie in einer Sicherung aufbewahren oder bei Bedarf außerhalb der laufenden App kontrolliert entfernen. Das Archiv wird nicht als aktives Konto wiederhergestellt.
+
+Das Diagnose-Log sammelt unter `data/diagnostics/` unter anderem Seiten-, MIDI-Anschluss- und Wiedergabefehler. Über `GET /api/diagnostics` ist nur das Log des eigenen Kontos verfügbar. Fehler beim Schreiben dieses Logs unterbrechen das Üben nicht. Meldungen aus **Feedback** landen mit Kontoname und Datum in `data/feedback.md` und sind in der App nur für Admins sichtbar.
 
 ## HTTPS und iPad
 
