@@ -281,6 +281,14 @@ const bar = page => page.locator('#bar-slider').inputValue();
 const scroll = page => page.locator('.stream-pan').evaluate(node => node.scrollLeft);
 const held = (page, pitch) => page.locator(`#keyboard [data-pitch="${pitch}"].is-down`).count();
 const jump = async (page, value) => {
+  const touch = page.locator('#bar-touch');
+  if (await touch.isVisible()) {
+    await touch.tap();
+    const picker = page.getByRole('dialog', { name: 'Zu Takt springen' });
+    for (const digit of String(value)) await picker.getByRole('button', { name: digit, exact: true }).tap();
+    await picker.getByRole('button', { name: 'Springen', exact: true }).tap();
+    return;
+  }
   const number = page.locator('#bar-number');
   await number.fill(String(value));
   await number.press('Enter');

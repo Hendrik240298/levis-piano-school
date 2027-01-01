@@ -409,6 +409,7 @@
     const value = String(bar + 1);
     if ($('bar-slider').value !== value) $('bar-slider').value = value;
     if (document.activeElement !== $('bar-number') && $('bar-number').value !== value) $('bar-number').value = value;
+    text($('bar-touch'), value);
   }
 
   function paintTransport() {
@@ -945,6 +946,48 @@
     e.currentTarget.blur();
     committingBar = false;
   });
+  // On touch screens a real button avoids focusing a text field at the bottom
+  // edge, so the system keyboard cannot resize or pan the practice screen.
+  const barTouch = $('bar-touch'), barPicker = $('bar-picker'), barApply = $('bar-apply');
+  let barDraft = '';
+  function setBarDraft(value) {
+    barDraft = value;
+    text($('bar-draft'), value || `Takt ${barTouch.textContent} ${$('bar-total').textContent}`);
+    barApply.disabled = !value || Number(value) < 1 || Number(value) > score.bars.length;
+  }
+  function editBarDraft(key) {
+    if (key === 'Backspace') setBarDraft(barDraft.slice(0, -1));
+    else if (barDraft.length < String(score.bars.length).length) setBarDraft(barDraft + key);
+  }
+  function fitBarPicker() {
+    const visual = window.visualViewport;
+    if (!visual) return;
+    const { offsetLeft, offsetTop, width, height } = visual;
+    barPicker.style.setProperty('--bar-picker-left', `${offsetLeft + width / 2}px`);
+    barPicker.style.setProperty('--bar-picker-top', `${offsetTop + height / 2}px`);
+    barPicker.style.setProperty('--bar-picker-width', `${Math.max(1, width - 16)}px`);
+    barPicker.style.setProperty('--bar-picker-height', `${Math.max(1, height - 16)}px`);
+  }
+  barTouch.addEventListener('click', () => {
+    setBarDraft('');
+    barTouch.focus({ preventScroll: true });
+    fitBarPicker();
+    barPicker.showModal();
+  });
+  $('bar-pad').addEventListener('click', e => {
+    const key = e.target.closest('[data-digit]')?.dataset.digit;
+    if (key) editBarDraft(key);
+  });
+  barPicker.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || !/^(?:[0-9]|Backspace)$/.test(e.key)) return;
+    e.preventDefault();
+    editBarDraft(e.key);
+  });
+  $('bar-cancel').addEventListener('click', () => barPicker.close());
+  barApply.addEventListener('click', () => {
+    barPicker.close();
+    jumpToBar(barDraft);
+  });
   $('reset').addEventListener('click', () => { picking = null; syncRange(); seek(loop?.first ?? 0, true); });
   let swipe = null, suppressTapUntil = 0, scorePointerType;
   function isScoreTouchClick(e) {
@@ -1187,7 +1230,7 @@
     const fingerWrites = new Map();
     let fingerPicker = null;
     function closeFingerPicker() {
-      fingerPicker?.remove();
+      fingerPicker?.node.remove();
       fingerPicker = null;
     }
     function saveFinger(index, finger) {
@@ -1235,6 +1278,7 @@
       if (message && record === opened && fingeringDigits && choice.request === fingeringRequest) showStatus(message);
     }
     function openFingerPicker(target, grip = null, anchor = grip?.querySelector('.fingering-stack-hit') ?? target) {
+      const returnFocus = fingerPicker?.returnFocus ?? document.activeElement;
       closeFingerPicker();
       const box = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
       const picker = document.createElement('div');
@@ -1261,17 +1305,25 @@
         picker.append(pitches);
       }
       if (target) addFingerChoices(picker, target, !grip);
-      const { offsetLeft: left = 0, offsetTop: top = 0, width = innerWidth, height = innerHeight } = window.visualViewport ?? {};
-      picker.style.maxWidth = `${Math.max(1, width - 16)}px`;
-      picker.style.maxHeight = `${Math.max(1, height - 16)}px`;
       document.body.append(picker);
-      const fit = picker.getBoundingClientRect();
-      picker.style.left = `${Math.max(left + 8, Math.min(left + width - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
-      picker.style.top = `${Math.max(top + 8, Math.min(top + height - fit.height - 8, box.bottom + 6))}px`;
-      fingerPicker = picker;
+      fingerPicker = { node: picker, box, returnFocus };
+      positionFingerPicker();
       const focus = picker.querySelector(target ? ':scope > button' : 'button');
       focus?.focus({ preventScroll: true });
     }
+    function positionFingerPicker() {
+      if (!fingerPicker) return;
+      const { node: picker, box } = fingerPicker;
+      const { offsetLeft: left = 0, offsetTop: top = 0, width = innerWidth, height = innerHeight } = window.visualViewport ?? {};
+      picker.style.maxWidth = `${Math.max(1, width - 16)}px`;
+      picker.style.maxHeight = `${Math.max(1, height - 16)}px`;
+      const fit = picker.getBoundingClientRect();
+      picker.style.left = `${Math.max(left + 8, Math.min(left + width - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
+      picker.style.top = `${Math.max(top + 8, Math.min(top + height - fit.height - 8, box.bottom + 6))}px`;
+    }
+    window.visualViewport?.addEventListener('resize', positionFingerPicker);
+    window.visualViewport?.addEventListener('scroll', positionFingerPicker);
+    window.addEventListener('resize', positionFingerPicker);
     function addFingerChoices(picker, target, showPitch) {
       const index = Number(target.dataset.note);
       const overrides = { ...record.fingering.overrides };
@@ -1317,9 +1369,16 @@
       e.preventDefault();
       openFingerPicker(digit);
     });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFingerPicker(); });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !fingerPicker || barPicker.open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { returnFocus } = fingerPicker;
+      closeFingerPicker();
+      if (elScore.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
+    }, true);
     window.addEventListener('pointerdown', e => {
-      if (fingerPicker && !fingerPicker.contains(e.target)) closeFingerPicker();
+      if (fingerPicker && !fingerPicker.node.contains(e.target)) closeFingerPicker();
     }, true);
     document.addEventListener('piano:midi-info', ({ detail }) => {
       detail.ports = [...ports.values()].map(port => (port.name || 'Unbenannt').slice(0, 64));
@@ -1351,6 +1410,7 @@
       else if (travel && buffered && now >= travelStart + travel.duration) updateTravel(now, false);
     });
     document.addEventListener('piano:close-score', () => {
+      if (barPicker.open) barPicker.close();
       fingeringRequest++;
       closeFingerPicker();
       fingeringDigits = fingeringCustom = null;
@@ -1538,7 +1598,8 @@
     $('test-keys').append(button);
   }
   document.addEventListener('keydown', e => {
-    if (!practiceActive()) return;
+    // Focus can leave the modal's DOM when tabbing into browser chrome.
+    if (!practiceActive() || barPicker.open) return;
     if (e.key === 'Escape' && picking) { togglePick(); return; }
     const key = e.key.toLowerCase();
     if (!$('test-box').open || fileName || !testKeys.has(key) || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,[contenteditable]')) return;
@@ -1848,6 +1909,7 @@
     let frame = 0;
     function fitPracticeViewport() {
       frame = 0;
+      if (barPicker.open) fitBarPicker();
       const { offsetLeft: left, offsetTop: top, width, height } = visual;
       const root = document.documentElement;
       const field = document.activeElement;

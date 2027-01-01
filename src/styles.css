@@ -70,4 +70,16 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
 .fingering-number,.fingering-editable{cursor:pointer}.fingering-hit{pointer-events:all}.fingering-number.is-empty{fill:var(--muted);font-weight:500}.fingering-number.is-custom{fill:#252c23;text-decoration:underline}
 .finger-picker{position:fixed;z-index:60;display:flex;gap:4px;padding:6px;background:var(--paper);border:1px solid var(--line);border-radius:9px;box-shadow:0 10px 30px rgba(20 30 15/.28)}.finger-picker button{width:36px;height:36px;border:1px solid var(--line);border-radius:7px;background:var(--tint);color:var(--ink);font:650 .95rem var(--mono);padding:0}.finger-picker button[aria-pressed="true"]{background:#284735;color:#fffdf7;border-color:#284735}.finger-picker .subtle{width:auto;padding:0 10px;background:transparent}
 .finger-picker{flex-wrap:wrap;width:max-content;overflow:auto}.finger-pitch{flex-basis:100%;padding:0 3px;color:var(--muted);font:650 .75rem var(--mono)}
+.bar-number-touch{display:none}
+@media(pointer:coarse){
+  .bar-number-native,#bar-number{display:none}
+  .bar-number-touch{display:inline-block}
+}
+#bar-touch{background:var(--paper);border:1px solid var(--line);border-radius:5px;width:3.85rem;min-height:44px;color:var(--ink);font:1rem var(--mono)}
+dialog.bar-picker{position:fixed;inset:auto;top:var(--bar-picker-top,50%);left:var(--bar-picker-left,50%);transform:translate(-50%,-50%);margin:0;width:min(92vw,320px);max-width:var(--bar-picker-width,92vw);max-height:var(--bar-picker-height,86dvh)}
+.bar-picker .sheet-inner{max-height:none}
+.bar-picker output{font:600 1.15rem var(--mono);min-height:1.6em}
+.bar-pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.bar-picker-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.bar-pad button,.bar-picker-actions button{min-height:44px}
 .fingering-stack-hit{pointer-events:all}.finger-pitches{display:flex;flex:0 0 100%;flex-wrap:wrap;gap:4px}.finger-pitches button{width:auto;min-width:44px;height:44px;padding-inline:5px}

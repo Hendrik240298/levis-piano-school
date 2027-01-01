@@ -137,8 +137,10 @@
   <div class="locator" id="locator" role="group" aria-label="Zu einem Takt springen">
     <progress id="progress" value="0" max="1" aria-label="Gespielte Stellen"></progress>
     <input id="bar-slider" type="range" min="1" max="10" value="1" aria-label="Takt auf dem Schieberegler wählen">
-    <label for="bar-number">Takt</label>
+    <label class="bar-number-native" for="bar-number">Takt</label>
     <input id="bar-number" type="number" min="1" max="10" value="1" step="1" inputmode="numeric" aria-describedby="bar-total">
+    <span class="bar-number-touch" id="bar-touch-label" aria-hidden="true">Takt</span>
+    <button class="bar-number-touch" id="bar-touch" type="button" aria-labelledby="bar-touch-label bar-touch" aria-describedby="bar-total" aria-haspopup="dialog">1</button>
     <span id="bar-total">/ 10</span>
     <div class="pages" aria-label="Notenzeilen blättern">
       <button id="prev" class="icon" type="button" aria-label="Vorherige Zeile" title="Vorherige Zeile"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
@@ -149,6 +151,29 @@
     <button id="play-mini" class="icon play-mini" type="button" hidden aria-label="Start" title="Start"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="play-mini-icon" d="m7 4 9 6-9 6Z"/></svg></button>
     <button id="reset" class="icon reset" type="button" aria-label="Von vorn" title="Von vorn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8a6 6 0 1 1 1 7M5 3v5h5"/></svg></button>
   </div>
+  <dialog class="sheet bar-picker" id="bar-picker" aria-labelledby="bar-picker-title">
+    <div class="sheet-inner">
+      <h2 id="bar-picker-title">Zu Takt springen</h2>
+      <output id="bar-draft" aria-label="Gewählter Takt"></output>
+      <div class="bar-pad" id="bar-pad" aria-label="Ziffern" role="group">
+        <button class="subtle" type="button" data-digit="1">1</button>
+        <button class="subtle" type="button" data-digit="2">2</button>
+        <button class="subtle" type="button" data-digit="3">3</button>
+        <button class="subtle" type="button" data-digit="4">4</button>
+        <button class="subtle" type="button" data-digit="5">5</button>
+        <button class="subtle" type="button" data-digit="6">6</button>
+        <button class="subtle" type="button" data-digit="7">7</button>
+        <button class="subtle" type="button" data-digit="8">8</button>
+        <button class="subtle" type="button" data-digit="9">9</button>
+        <button class="subtle" type="button" data-digit="0">0</button>
+        <button class="subtle" type="button" data-digit="Backspace" aria-label="Letzte Ziffer löschen">⌫</button>
+      </div>
+      <div class="bar-picker-actions">
+        <button class="subtle" type="button" id="bar-cancel" autofocus>Abbrechen</button>
+        <button class="primary" type="button" id="bar-apply">Springen</button>
+      </div>
+    </div>
+  </dialog>
 </main>
 <script id="piano-core">/* CORE */</script>
 <script id="piano-fingering">/* FINGERING */</script>

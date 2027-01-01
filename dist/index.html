@@ -83,6 +83,18 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
 .fingering-number,.fingering-editable{cursor:pointer}.fingering-hit{pointer-events:all}.fingering-number.is-empty{fill:var(--muted);font-weight:500}.fingering-number.is-custom{fill:#252c23;text-decoration:underline}
 .finger-picker{position:fixed;z-index:60;display:flex;gap:4px;padding:6px;background:var(--paper);border:1px solid var(--line);border-radius:9px;box-shadow:0 10px 30px rgba(20 30 15/.28)}.finger-picker button{width:36px;height:36px;border:1px solid var(--line);border-radius:7px;background:var(--tint);color:var(--ink);font:650 .95rem var(--mono);padding:0}.finger-picker button[aria-pressed="true"]{background:#284735;color:#fffdf7;border-color:#284735}.finger-picker .subtle{width:auto;padding:0 10px;background:transparent}
 .finger-picker{flex-wrap:wrap;width:max-content;overflow:auto}.finger-pitch{flex-basis:100%;padding:0 3px;color:var(--muted);font:650 .75rem var(--mono)}
+.bar-number-touch{display:none}
+@media(pointer:coarse){
+  .bar-number-native,#bar-number{display:none}
+  .bar-number-touch{display:inline-block}
+}
+#bar-touch{background:var(--paper);border:1px solid var(--line);border-radius:5px;width:3.85rem;min-height:44px;color:var(--ink);font:1rem var(--mono)}
+dialog.bar-picker{position:fixed;inset:auto;top:var(--bar-picker-top,50%);left:var(--bar-picker-left,50%);transform:translate(-50%,-50%);margin:0;width:min(92vw,320px);max-width:var(--bar-picker-width,92vw);max-height:var(--bar-picker-height,86dvh)}
+.bar-picker .sheet-inner{max-height:none}
+.bar-picker output{font:600 1.15rem var(--mono);min-height:1.6em}
+.bar-pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.bar-picker-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.bar-pad button,.bar-picker-actions button{min-height:44px}
 .fingering-stack-hit{pointer-events:all}.finger-pitches{display:flex;flex:0 0 100%;flex-wrap:wrap;gap:4px}.finger-pitches button{width:auto;min-width:44px;height:44px;padding-inline:5px}
 </style>
 </head>
@@ -91,7 +103,7 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="gate-card">
     <div class="gate-brand">Levi’s Piano School</div>
     <p class="sheet-intro" role="status">Sitzung wird geprüft …</p>
-    <small class="hosted-version" id="hosted-version">v1.13.0</small>
+    <small class="hosted-version" id="hosted-version">v1.13.1</small>
   </div>
 </section>
 <main class="app">
@@ -211,8 +223,10 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
   <div class="locator" id="locator" role="group" aria-label="Zu einem Takt springen">
     <progress id="progress" value="0" max="1" aria-label="Gespielte Stellen"></progress>
     <input id="bar-slider" type="range" min="1" max="10" value="1" aria-label="Takt auf dem Schieberegler wählen">
-    <label for="bar-number">Takt</label>
+    <label class="bar-number-native" for="bar-number">Takt</label>
     <input id="bar-number" type="number" min="1" max="10" value="1" step="1" inputmode="numeric" aria-describedby="bar-total">
+    <span class="bar-number-touch" id="bar-touch-label" aria-hidden="true">Takt</span>
+    <button class="bar-number-touch" id="bar-touch" type="button" aria-labelledby="bar-touch-label bar-touch" aria-describedby="bar-total" aria-haspopup="dialog">1</button>
     <span id="bar-total">/ 10</span>
     <div class="pages" aria-label="Notenzeilen blättern">
       <button id="prev" class="icon" type="button" aria-label="Vorherige Zeile" title="Vorherige Zeile"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
@@ -223,6 +237,29 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
     <button id="play-mini" class="icon play-mini" type="button" hidden aria-label="Start" title="Start"><svg viewBox="0 0 20 20" aria-hidden="true"><path id="play-mini-icon" d="m7 4 9 6-9 6Z"/></svg></button>
     <button id="reset" class="icon reset" type="button" aria-label="Von vorn" title="Von vorn"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 8a6 6 0 1 1 1 7M5 3v5h5"/></svg></button>
   </div>
+  <dialog class="sheet bar-picker" id="bar-picker" aria-labelledby="bar-picker-title">
+    <div class="sheet-inner">
+      <h2 id="bar-picker-title">Zu Takt springen</h2>
+      <output id="bar-draft" aria-label="Gewählter Takt"></output>
+      <div class="bar-pad" id="bar-pad" aria-label="Ziffern" role="group">
+        <button class="subtle" type="button" data-digit="1">1</button>
+        <button class="subtle" type="button" data-digit="2">2</button>
+        <button class="subtle" type="button" data-digit="3">3</button>
+        <button class="subtle" type="button" data-digit="4">4</button>
+        <button class="subtle" type="button" data-digit="5">5</button>
+        <button class="subtle" type="button" data-digit="6">6</button>
+        <button class="subtle" type="button" data-digit="7">7</button>
+        <button class="subtle" type="button" data-digit="8">8</button>
+        <button class="subtle" type="button" data-digit="9">9</button>
+        <button class="subtle" type="button" data-digit="0">0</button>
+        <button class="subtle" type="button" data-digit="Backspace" aria-label="Letzte Ziffer löschen">⌫</button>
+      </div>
+      <div class="bar-picker-actions">
+        <button class="subtle" type="button" id="bar-cancel" autofocus>Abbrechen</button>
+        <button class="primary" type="button" id="bar-apply">Springen</button>
+      </div>
+    </div>
+  </dialog>
 </main>
 <script id="piano-core">
 const Piano = (() => {
@@ -1798,6 +1835,7 @@ globalThis.ReferenceAudio = (() => {
     const value = String(bar + 1);
     if ($('bar-slider').value !== value) $('bar-slider').value = value;
     if (document.activeElement !== $('bar-number') && $('bar-number').value !== value) $('bar-number').value = value;
+    text($('bar-touch'), value);
   }
 
   function paintTransport() {
@@ -2334,6 +2372,48 @@ globalThis.ReferenceAudio = (() => {
     e.currentTarget.blur();
     committingBar = false;
   });
+  // On touch screens a real button avoids focusing a text field at the bottom
+  // edge, so the system keyboard cannot resize or pan the practice screen.
+  const barTouch = $('bar-touch'), barPicker = $('bar-picker'), barApply = $('bar-apply');
+  let barDraft = '';
+  function setBarDraft(value) {
+    barDraft = value;
+    text($('bar-draft'), value || `Takt ${barTouch.textContent} ${$('bar-total').textContent}`);
+    barApply.disabled = !value || Number(value) < 1 || Number(value) > score.bars.length;
+  }
+  function editBarDraft(key) {
+    if (key === 'Backspace') setBarDraft(barDraft.slice(0, -1));
+    else if (barDraft.length < String(score.bars.length).length) setBarDraft(barDraft + key);
+  }
+  function fitBarPicker() {
+    const visual = window.visualViewport;
+    if (!visual) return;
+    const { offsetLeft, offsetTop, width, height } = visual;
+    barPicker.style.setProperty('--bar-picker-left', `${offsetLeft + width / 2}px`);
+    barPicker.style.setProperty('--bar-picker-top', `${offsetTop + height / 2}px`);
+    barPicker.style.setProperty('--bar-picker-width', `${Math.max(1, width - 16)}px`);
+    barPicker.style.setProperty('--bar-picker-height', `${Math.max(1, height - 16)}px`);
+  }
+  barTouch.addEventListener('click', () => {
+    setBarDraft('');
+    barTouch.focus({ preventScroll: true });
+    fitBarPicker();
+    barPicker.showModal();
+  });
+  $('bar-pad').addEventListener('click', e => {
+    const key = e.target.closest('[data-digit]')?.dataset.digit;
+    if (key) editBarDraft(key);
+  });
+  barPicker.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || !/^(?:[0-9]|Backspace)$/.test(e.key)) return;
+    e.preventDefault();
+    editBarDraft(e.key);
+  });
+  $('bar-cancel').addEventListener('click', () => barPicker.close());
+  barApply.addEventListener('click', () => {
+    barPicker.close();
+    jumpToBar(barDraft);
+  });
   $('reset').addEventListener('click', () => { picking = null; syncRange(); seek(loop?.first ?? 0, true); });
   let swipe = null, suppressTapUntil = 0, scorePointerType;
   function isScoreTouchClick(e) {
@@ -2576,7 +2656,7 @@ globalThis.ReferenceAudio = (() => {
     const fingerWrites = new Map();
     let fingerPicker = null;
     function closeFingerPicker() {
-      fingerPicker?.remove();
+      fingerPicker?.node.remove();
       fingerPicker = null;
     }
     function saveFinger(index, finger) {
@@ -2624,6 +2704,7 @@ globalThis.ReferenceAudio = (() => {
       if (message && record === opened && fingeringDigits && choice.request === fingeringRequest) showStatus(message);
     }
     function openFingerPicker(target, grip = null, anchor = grip?.querySelector('.fingering-stack-hit') ?? target) {
+      const returnFocus = fingerPicker?.returnFocus ?? document.activeElement;
       closeFingerPicker();
       const box = anchor instanceof Element ? anchor.getBoundingClientRect() : anchor;
       const picker = document.createElement('div');
@@ -2650,17 +2731,25 @@ globalThis.ReferenceAudio = (() => {
         picker.append(pitches);
       }
       if (target) addFingerChoices(picker, target, !grip);
-      const { offsetLeft: left = 0, offsetTop: top = 0, width = innerWidth, height = innerHeight } = window.visualViewport ?? {};
-      picker.style.maxWidth = `${Math.max(1, width - 16)}px`;
-      picker.style.maxHeight = `${Math.max(1, height - 16)}px`;
       document.body.append(picker);
-      const fit = picker.getBoundingClientRect();
-      picker.style.left = `${Math.max(left + 8, Math.min(left + width - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
-      picker.style.top = `${Math.max(top + 8, Math.min(top + height - fit.height - 8, box.bottom + 6))}px`;
-      fingerPicker = picker;
+      fingerPicker = { node: picker, box, returnFocus };
+      positionFingerPicker();
       const focus = picker.querySelector(target ? ':scope > button' : 'button');
       focus?.focus({ preventScroll: true });
     }
+    function positionFingerPicker() {
+      if (!fingerPicker) return;
+      const { node: picker, box } = fingerPicker;
+      const { offsetLeft: left = 0, offsetTop: top = 0, width = innerWidth, height = innerHeight } = window.visualViewport ?? {};
+      picker.style.maxWidth = `${Math.max(1, width - 16)}px`;
+      picker.style.maxHeight = `${Math.max(1, height - 16)}px`;
+      const fit = picker.getBoundingClientRect();
+      picker.style.left = `${Math.max(left + 8, Math.min(left + width - fit.width - 8, box.left + box.width / 2 - fit.width / 2))}px`;
+      picker.style.top = `${Math.max(top + 8, Math.min(top + height - fit.height - 8, box.bottom + 6))}px`;
+    }
+    window.visualViewport?.addEventListener('resize', positionFingerPicker);
+    window.visualViewport?.addEventListener('scroll', positionFingerPicker);
+    window.addEventListener('resize', positionFingerPicker);
     function addFingerChoices(picker, target, showPitch) {
       const index = Number(target.dataset.note);
       const overrides = { ...record.fingering.overrides };
@@ -2706,9 +2795,16 @@ globalThis.ReferenceAudio = (() => {
       e.preventDefault();
       openFingerPicker(digit);
     });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeFingerPicker(); });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !fingerPicker || barPicker.open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const { returnFocus } = fingerPicker;
+      closeFingerPicker();
+      if (elScore.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
+    }, true);
     window.addEventListener('pointerdown', e => {
-      if (fingerPicker && !fingerPicker.contains(e.target)) closeFingerPicker();
+      if (fingerPicker && !fingerPicker.node.contains(e.target)) closeFingerPicker();
     }, true);
     document.addEventListener('piano:midi-info', ({ detail }) => {
       detail.ports = [...ports.values()].map(port => (port.name || 'Unbenannt').slice(0, 64));
@@ -2740,6 +2836,7 @@ globalThis.ReferenceAudio = (() => {
       else if (travel && buffered && now >= travelStart + travel.duration) updateTravel(now, false);
     });
     document.addEventListener('piano:close-score', () => {
+      if (barPicker.open) barPicker.close();
       fingeringRequest++;
       closeFingerPicker();
       fingeringDigits = fingeringCustom = null;
@@ -2927,7 +3024,8 @@ globalThis.ReferenceAudio = (() => {
     $('test-keys').append(button);
   }
   document.addEventListener('keydown', e => {
-    if (!practiceActive()) return;
+    // Focus can leave the modal's DOM when tabbing into browser chrome.
+    if (!practiceActive() || barPicker.open) return;
     if (e.key === 'Escape' && picking) { togglePick(); return; }
     const key = e.key.toLowerCase();
     if (!$('test-box').open || fileName || !testKeys.has(key) || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,[contenteditable]')) return;
@@ -3237,6 +3335,7 @@ globalThis.ReferenceAudio = (() => {
     let frame = 0;
     function fitPracticeViewport() {
       frame = 0;
+      if (barPicker.open) fitBarPicker();
       const { offsetLeft: left, offsetTop: top, width, height } = visual;
       const root = document.documentElement;
       const field = document.activeElement;

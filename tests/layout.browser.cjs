@@ -425,7 +425,7 @@ const practiceGeometry = page => page.evaluate(() => {
   const { offsetLeft: left, offsetTop: top, width, height, scale } = visualViewport;
   const viewport = { left, top, right: left + width, bottom: top + height, scale };
   const boxes = {};
-  for (const selector of ['main.app', '.chrome', '#expand', '#pane-score', '#score', '#pane-divider', '#pane-keys', '#keyboard', '#locator', '#bar-number', '#next', '#reset']) {
+  for (const selector of ['main.app', '.chrome', '#expand', '#pane-score', '#score', '#pane-divider', '#pane-keys', '#keyboard', '#locator', '#bar-number', '#bar-touch', '#next', '#reset']) {
     const el = document.querySelector(selector);
     if (!el.getClientRects().length) continue;
     const { left, top, right, bottom } = el.getBoundingClientRect();
@@ -462,8 +462,10 @@ test('mobile practice fits the visible viewport across fullscreen entry and exit
   await page.locator('#swap').click();
   await page.locator('#pane-grip').press('ArrowUp');
   await pinch(page, 0.75);
-  await page.locator('#bar-number').fill('4');
-  await page.locator('#bar-number').press('Enter');
+  await page.locator('#bar-touch').tap();
+  const barPicker = page.getByRole('dialog', { name: 'Zu Takt springen' });
+  await barPicker.getByRole('button', { name: '4', exact: true }).tap();
+  await barPicker.getByRole('button', { name: 'Springen', exact: true }).tap();
   await page.locator('#collapse').click();
   const state = () => page.evaluate(() => ({
     bar: document.getElementById('bar-number').value,
@@ -570,8 +572,89 @@ test('a loop starts a new notation row at its first measure', async t => {
   assert.equal(await firstBar(), '0', 'turning off the loop restores the normal row breaks');
 });
 
-test('a short visual viewport keeps practice panes and focused controls usable with the drawer open', async t => {
+test('touching the collapsed bar locator opens a picker without shrinking notation', async t => {
   const page = await open(t, { width: 1024, height: 768 }, { isMobile: true, hasTouch: true });
+  await page.locator('#collapse').tap();
+  await settleLayout(page);
+  const before = await practiceGeometry(page);
+  const trigger = page.locator('#bar-number, #bar-touch').filter({ visible: true });
+  await trigger.tap();
+  // Chromium cannot open the iPad keyboard. Model its occlusion only when the
+  // tap would actually invoke it, and wait for the real layout to settle.
+  await page.evaluate(() => {
+    if (document.activeElement.matches('input:not([readonly])')) {
+      Object.defineProperty(visualViewport, 'height', { configurable: true, value: 320 });
+      visualViewport.dispatchEvent(new Event('resize'));
+    }
+  });
+  await settleLayout(page);
+  const during = await practiceGeometry(page);
+  for (const selector of ['#score', '#keyboard', '#locator']) {
+    assert.deepEqual(during.boxes[selector], before.boxes[selector], `${selector} does not move or shrink on tap`);
+  }
+  const picker = page.getByRole('dialog', { name: 'Zu Takt springen' });
+  await picker.waitFor({ timeout: 1500 });
+  await picker.getByRole('button', { name: '5', exact: true }).tap();
+  await picker.getByRole('button', { name: 'Abbrechen' }).tap();
+  assert.equal(await page.locator('#bar-slider').inputValue(), '1', 'cancel leaves the cursor alone');
+  assert.equal(await trigger.evaluate(node => document.activeElement === node), true, 'focus returns to the locator');
+  await trigger.tap();
+  await picker.getByRole('button', { name: '3', exact: true }).tap();
+  await picker.getByRole('button', { name: 'Springen', exact: true }).tap();
+  assert.equal(await page.locator('#bar-slider').inputValue(), '3', 'confirm seeks to the selected bar');
+  assert.equal(await trigger.textContent(), '3', 'the locator shows the new bar');
+  assert.equal(await picker.isVisible(), false);
+  assert.deepEqual((await practiceGeometry(page)).boxes['#score'], before.boxes['#score']);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await page.waitForFunction(() => visualViewport.width === 512);
+  await settleLayout(page);
+  await trigger.tap();
+  const zoomed = await practiceGeometry(page);
+  const pickerFits = await picker.evaluate(el => {
+    const r = el.getBoundingClientRect(), v = visualViewport;
+    return r.left >= v.offsetLeft && r.right <= v.offsetLeft + v.width
+      && r.top >= v.offsetTop && r.bottom <= v.offsetTop + v.height;
+  });
+  assert.ok(pickerFits, `the touch picker fits within the zoomed viewport: ${JSON.stringify(zoomed.viewport)}`);
+  await picker.getByRole('button', { name: 'Abbrechen' }).tap();
+});
+
+test('escaping the touch bar picker leaves loop boundary selection active', async t => {
+  const page = await open(t, { width: 390, height: 570 }, { isMobile: true, hasTouch: true });
+  await page.locator('#loop').tap();
+  const loopPick = page.locator('#loop-pick');
+  await loopPick.tap();
+  await page.locator('#bar-touch').tap();
+  const picker = page.getByRole('dialog', { name: 'Zu Takt springen' });
+  await picker.waitFor();
+  const bounds = await picker.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 390 && bounds.y + bounds.height <= 570);
+  const apply = picker.getByRole('button', { name: 'Springen', exact: true });
+  await page.keyboard.type('11');
+  assert.equal(await apply.isDisabled(), true, 'out-of-range bar cannot be applied');
+  await picker.getByRole('button', { name: 'Letzte Ziffer löschen' }).tap();
+  await picker.getByRole('button', { name: '0', exact: true }).tap();
+  assert.equal(await picker.locator('output').textContent(), '10');
+  assert.equal(await apply.isEnabled(), true, 'two-digit last bar is selectable');
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'hidden' });
+  assert.equal(await loopPick.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#bar-slider').inputValue(), '1');
+
+  await page.locator('#bar-touch').tap();
+  await picker.waitFor();
+  // The browser may move focus out of the dialog while tabbing, so a key
+  // handler on the dialog alone cannot protect the workbench's shortcuts.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Escape');
+  await picker.waitFor({ state: 'hidden' });
+  assert.equal(await loopPick.getAttribute('aria-pressed'), 'true', 'Tab then Escape must not cancel the underlying selection');
+});
+
+test('a short visual viewport keeps practice panes and focused controls usable with the drawer open', async t => {
+  const page = await open(t, { width: 1024, height: 768 }, { isMobile: true });
   const cdp = await page.context().newCDPSession(page);
   await page.locator('#loop').click();
   await page.locator('#bar-number').click();
@@ -608,7 +691,7 @@ test('focused measure fields remain visible while typing above a short visual vi
     }, height);
     await settleLayout(page);
   };
-  for (const [id, height, value] of [['loop-from', 310, '2'], ['loop-to', 260, '6'], ['bar-number', 240, '3']]) {
+  for (const [id, height, value] of [['loop-from', 310, '2'], ['loop-to', 260, '6']]) {
     const field = page.locator(`#${id}`);
     await field.tap();
     await resizeVisualHeight(height);
@@ -624,11 +707,11 @@ test('focused measure fields remain visible while typing above a short visual vi
     assert.ok(geometry.focused && geometry.top >= geometry.clipTop - 1 && geometry.bottom <= geometry.clipBottom + 1,
       `#${id} remains visible without manual scrolling: ${JSON.stringify(geometry)}`);
     assert.equal(geometry.value, value);
-    await field.press(id === 'bar-number' ? 'Enter' : 'Tab');
+    await field.press('Tab');
     await resizeVisualHeight(null);
     assert.equal(await field.inputValue(), value);
   }
-  assert.equal(await page.locator('#bar-slider').inputValue(), '3');
+  assert.equal(await page.locator('#bar-slider').inputValue(), '2', 'editing loop boundaries still seeks to the loop start');
   assertPracticeFits(await practiceGeometry(page), 'after the visual viewport returns to full height');
 });
 
