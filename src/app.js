@@ -74,8 +74,33 @@
   const renderGate = (...contents) => gateCard.replaceChildren(gateBrand, ...contents, gateVersion);
   gateBrand.prepend(brandSvg());
   const catalogScreen = el('section', { class: 'screen', hidden: true });
-  const showCatalog = () => { gate.hidden = true; catalogScreen.hidden = false; main.classList.remove('hosted-practice'); };
+  const showCatalog = () => {
+    gate.hidden = true;
+    catalogScreen.hidden = false;
+    main.classList.remove('hosted-practice');
+    if (pendingAnnouncement) queueMicrotask(showPendingAnnouncement);
+  };
   const showPractice = () => { gate.hidden = true; catalogScreen.hidden = true; main.classList.add('hosted-practice'); };
+
+  let pendingAnnouncement;
+  function showPendingAnnouncement() {
+    if (!pendingAnnouncement || catalogScreen.hidden || document.querySelector('dialog[open]')) return;
+    const { title, text } = pendingAnnouncement;
+    pendingAnnouncement = null;
+    document.removeEventListener('close', afterDialogClose, true);
+    sheet(title, [el('p', { class: 'announcement-text', text })]);
+  }
+  const afterDialogClose = () => queueMicrotask(showPendingAnnouncement);
+
+  async function loadAnnouncement() {
+    try {
+      const notice = await api('announcement', { method: 'POST' });
+      if (typeof notice?.title !== 'string' || typeof notice.text !== 'string') return;
+      pendingAnnouncement = notice;
+      document.addEventListener('close', afterDialogClose, true);
+      showPendingAnnouncement();
+    } catch { /* Optional announcements must not get in the way of practice. */ }
+  }
 
   // ---- login gate ---------------------------------------------------------
 
@@ -142,11 +167,14 @@
     const submit = el('button', { type: 'submit', class: 'primary', text: 'Suchen' });
     const message = el('p', { class: 'sheet-status', role: 'status' });
     const items = el('ul', { class: 'catalogue library-items' });
-    const results = el('section', { class: 'library-results', 'aria-label': 'Mutopia-Treffer', hidden: true }, message, items);
-    const form = el('form', { class: 'library-search', role: 'search', 'aria-label': 'Mutopia' }, input, submit);
+    const results = el('section', { class: 'library-results', 'aria-label': 'Suchtreffer', hidden: true }, message, items);
+    const form = el('form', { class: 'library-search', role: 'search', 'aria-label': 'Stücksuche' }, input, submit);
     let active;
     const link = (href, label) => href && el('a', { class: 'library-link', href, target: '_blank', rel: 'noopener noreferrer', text: label });
     function result(item) {
+      const title = el('strong', { text: item.title });
+      const meta = el('p', { class: 'tile-meta', text: [item.provider, item.composer, item.catalogue, item.edition, item.license].filter(Boolean).join(' · ') });
+      if (item.sourceOnly) return el('li', {}, title, meta, link(item.sourceUrl, 'Quelle öffnen'));
       const add = el('button', { class: 'subtle', type: 'button', text: 'Hinzufügen', onclick: async () => {
         add.disabled = true;
         notice.textContent = '';
@@ -164,8 +192,7 @@
         }
       } });
       const notice = el('p', { class: 'sheet-error library-error', role: 'status' });
-      return el('li', {}, el('strong', { text: item.title }),
-        el('p', { class: 'tile-meta', text: [item.composer, item.catalogue, item.edition, item.license].filter(Boolean).join(' · ') }),
+      return el('li', {}, title, meta,
         el('div', { class: 'library-actions' }, link(item.sheetUrl, 'Notenblatt (PDF)'), link(item.sourceUrl, 'Quelle'), add), notice);
     }
     input.addEventListener('input', () => {
@@ -180,13 +207,15 @@
       active?.abort();
       const request = active = new AbortController();
       results.hidden = false;
-      message.textContent = 'Suche in Mutopia …';
+      message.textContent = 'Suche nach Klavierfassungen …';
       items.replaceChildren();
       submit.disabled = true;
+      const q = encodeURIComponent(input.value.trim());
       try {
-        const found = await api(`library?q=${encodeURIComponent(input.value.trim())}`, { signal: request.signal });
+        const found = await api(`library?q=${q}`, { signal: request.signal });
         if (active !== request) return;
-        message.textContent = found.length ? 'Gemeinfreie Klavierfassungen aus Mutopia' : 'Keine passende gemeinfreie Klavierfassung gefunden.';
+        message.textContent = found.length ? `${found.length} ${found.length === 1 ? 'Fassung' : 'Fassungen'} gefunden.`
+          : 'Keine passende Klavierfassung gefunden.';
         items.replaceChildren(...found.map(result));
       } catch (error) {
         if (active === request) message.textContent = error.message;
@@ -194,7 +223,7 @@
         if (active === request) { active = null; submit.disabled = false; }
       }
     });
-    const dialog = sheet('MIDI suchen', [el('p', { class: 'sheet-intro', text: 'Gemeinfreie Klavierfassungen aus Mutopia.' }), form, results]);
+    const dialog = sheet('MIDI suchen', [form, results]);
     dialog.classList.add('wide', 'library-sheet');
     dialog.addEventListener('close', () => {
       active?.abort();
@@ -207,8 +236,8 @@
   function buildCatalog() {
     const uploadInput = el('input', { type: 'file', multiple: true, hidden: true,
       accept: '.mid,.midi,.mp3,.wav,.ogg,.m4a,.aac,audio/midi' });
-    const upload = el('button', { class: 'primary', type: 'button', text: 'Hochladen', onclick: () => uploadInput.click() });
-    const library = el('button', { class: 'subtle', type: 'button', text: 'MIDI suchen', 'aria-haspopup': 'dialog',
+    const upload = el('button', { class: 'primary', type: 'button', text: 'Datei hochladen', onclick: () => uploadInput.click() });
+    const library = el('button', { class: 'primary', type: 'button', text: 'MIDI suchen', 'aria-haspopup': 'dialog',
       onclick: event => showLibrary(event.currentTarget) });
     const logout = el('button', { class: 'subtle', type: 'button', text: 'Abmelden', onclick: async () => {
       try { await api('logout', { method: 'POST' }); } catch { /* reload anyway */ }
@@ -311,14 +340,19 @@
       el('span', { class: 'tile-top' },
         el('span', { class: 'tile-name', text: item.name }),
         el('span', { class: 'badge', text: isMidi ? 'MIDI' : 'Audio' })),
-      el('span', { class: 'tile-meta', text: item.source ? `${meta} · ${item.source.provider}` : meta }));
+      el('span', { class: 'tile-meta', text: meta }));
+    // Keep an imported edition traceable after the import: provider and
+    // license on the tile, the concrete source page one tap away.
+    const source = item.source && el('a', { class: 'tile-source', href: item.source.sourceUrl, target: '_blank',
+      rel: 'noopener noreferrer', title: item.source.edition || item.source.provider,
+      text: [item.source.provider, item.source.license].filter(Boolean).join(' · ') });
     const node = el('div', { class: 'tile', 'data-id': item.id }, action,
       item.canDelete && !at ? el('button', { class: 'subtle danger tile-delete', type: 'button', text: 'Löschen',
         onclick: async () => {
           if (!confirm(`„${item.name}“ für alle löschen?`)) return;
           try { await api(`music/${item.id}`, { method: 'DELETE' }); refreshCatalog(); refreshRecent(); refreshResume(); }
           catch (cause) { status.textContent = cause.message; }
-        } }) : null);
+        } }) : null, source);
     function toggleAudio() {
       const request = ++selection;
       status.textContent = '';
@@ -861,6 +895,7 @@
     enterPracticeChrome();
     showCatalog();
     catalogHeading.focus();
+    loadAnnouncement();
     initialResume = refreshResume();
     loadProfiles();
     refreshCatalog();

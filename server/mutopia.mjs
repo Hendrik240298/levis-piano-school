@@ -8,9 +8,6 @@ const DETAIL_LIMIT = 96 * 1024;
 const INDEX_TTL = 60 * 60 * 1000;
 const SOURCE_LIMIT = 12;
 const RESULT_LIMIT = 8;
-// Recognized published editions; a date on its own could be a manuscript,
-// an editor's lifespan or a later arrangement rather than publication.
-const PUBLISHERS = new Set(['breitkopf hartel', 'berners', 'edition peters', 'peters', 'c f peters', 'schirmer', 'g schirmer']);
 const idPattern = /^[1-9][0-9]{0,7}$/;
 const sourceUrl = id => `${ORIGIN}/cgibin/piece-info.cgi?id=${id}`;
 const unavailable = () => new RequestError(502, 'Mutopia ist gerade nicht verfügbar. Der normale Upload bleibt verfügbar.');
@@ -24,6 +21,7 @@ function text(markup) {
   }).replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
 }
 const fold = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const keyboardSolo = instrument => /^(?:Piano|Harpsichord, Piano|Piano, Harpsichord)$/.test(instrument);
 const cells = row => [...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(match => match[1]);
 const links = markup => [...markup.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
 
@@ -31,7 +29,7 @@ function parseIndex(markup) {
   const pieces = new Map();
   for (const [, row] of markup.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
     const [composer, work, catalogue, instrument, ...extra] = cells(row);
-    if (instrument === undefined || extra.length || text(instrument) !== 'Piano') continue;
+    if (instrument === undefined || extra.length || !keyboardSolo(text(instrument))) continue;
     const [link] = links(work);
     const id = /^(?:\.\/)?cgibin\/piece-info\.cgi\?id=([1-9][0-9]{0,7})$/.exec(link?.[1] ?? '')?.[1];
     const title = text(link?.[2] ?? '').slice(0, 180);
@@ -58,20 +56,28 @@ function parseDetail(markup, id) {
     const match = /^<b\b[^>]*>([^<]+)<\/b>\s*([\s\S]*)$/i.exec(cell.trim());
     if (match) fields.set(text(match[1]).toLowerCase(), text(match[2]));
   }
+  if (!keyboardSolo(fields.get('instrument(s):') ?? '')) return null;
+  // Mutopia distributes every piece as a free download under the license the
+  // entry names, so the import does not filter by license, edition age or
+  // arranger. The license travels with the imported piece as its source record.
   const edition = fields.get('source:') ?? '';
-  const publication = /^([^,()]+?)(?:,\s*|\s*\()([12]\d{3})(?:[-–]([12]\d{3}))?\)?(?:\s+\(edited by [^()]+\))?\.?$/i.exec(edition);
-  const year = publication && Math.max(Number(publication[2]), Number(publication[3] ?? publication[2]));
-  if (fields.get('instrument(s):') !== 'Piano' || fields.get('copyright:') !== 'Public Domain'
-    || fields.has('arranger:') || fields.has('arranged by:') || !year || edition.length > 200
-    || !PUBLISHERS.has(fold(publication[1])) || year + 95 >= new Date().getUTCFullYear()) return null;
+  const license = fields.get('copyright:') ?? '';
   const base = sourceUrl(id);
-  const assets = [...new Set(links(markup).map(link => assetUrl(link[1], base)).filter(Boolean))];
+  const entries = links(markup).map(([, href, label]) => [assetUrl(href, base), text(label)]).filter(([url]) => url);
+  const assets = [...new Set(entries.map(([url]) => url))];
   const midis = assets.filter(url => /\.midi?$/i.test(url));
-  if (midis.length !== 1) return null;
+  const hasMidiArchive = entries.some(([url, label]) => /\.zip$/i.test(url) && /^MIDI files? \(zipped\)$/i.test(label));
+  if (!midis.length && !hasMidiArchive) return null;
+  const result = { provider: 'Mutopia', edition: edition.slice(0, 200), license: license.slice(0, 120), sourceUrl: base };
+  // Without exactly one direct MIDI there is no unambiguous file to import:
+  // archive-only entries stay source-page results, with no asset URLs.
+  if (midis.length !== 1) {
+    return { ...result, sourceOnly: true, sheetUrl: null };
+  }
   const [midiUrl] = midis;
   const stem = midiUrl.replace(/\.midi?$/i, '');
   const sheetUrl = [`${stem}-a4.pdf`, `${stem}.pdf`, `${stem}-let.pdf`].find(url => assets.includes(url)) ?? null;
-  return { provider: 'Mutopia', edition, license: 'Public Domain', sourceUrl: base, sheetUrl, midiUrl };
+  return { ...result, sheetUrl, midiUrl };
 }
 
 export function createMutopia(fetchRemote = fetch) {
@@ -127,7 +133,8 @@ export function createMutopia(fetchRemote = fetch) {
     try {
       const words = term.split(' ');
       const rank = entry => entry.term === term ? 0 : entry.term.startsWith(term) ? 1 : entry.term.includes(term) ? 2 : 3;
-      const matches = [...(await index()).values()].filter(entry => words.every(word => entry.searchable.includes(word)))
+      const matches = [...(await index()).values()].filter(entry => words.every(word =>
+        /^\d+$/.test(word) ? entry.searchable.split(' ').includes(word) : entry.searchable.includes(word)))
         .sort((a, b) => rank(a) - rank(b)).slice(0, SOURCE_LIMIT);
       const found = [];
       for (let at = 0; at < matches.length && found.length < RESULT_LIMIT; at += 4) {
@@ -154,7 +161,7 @@ export function createMutopia(fetchRemote = fetch) {
     try {
       const piece = (await index()).get(id);
       const detail = piece && await describe(id);
-      if (!detail) throw new RequestError(404, 'Diese gemeinfreie Klavierfassung ist nicht mehr verfügbar.');
+      if (!detail?.midiUrl) throw new RequestError(404, 'Für diese Fassung ist kein Direktimport verfügbar.');
       const data = await get(detail.midiUrl, MIDI_LIMIT);
       try { Piano.makeScore(Piano.readMidi(data)); }
       catch { throw new RequestError(422, 'Diese MIDI-Datei kann im Übepult nicht geöffnet werden.'); }

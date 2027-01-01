@@ -324,7 +324,7 @@ test('keyboard focus moves from the catalogue to practice and back to the origin
   await page.goto(origin);
   await focused(page, '.screen-head h2');
   await tileButton(page, 'Gültig').waitFor();
-  for (const name of ['Hochladen', 'MIDI suchen', 'Übestatistik', 'Feedback', 'Abmelden', 'Gültig üben']) {
+  for (const name of ['Datei hochladen', 'MIDI suchen', 'Übestatistik', 'Feedback', 'Abmelden', 'Gültig üben']) {
     await page.keyboard.press('Tab');
     assert.equal(await page.getByRole('button', { name, exact: true }).evaluate(control => control === document.activeElement), true, name);
   }
@@ -451,7 +451,7 @@ test('library dialog keeps its controls visible while a long result list scrolls
   const input = dialog.getByRole('searchbox');
   await input.fill('Miniatur');
   await input.press('Enter');
-  const results = dialog.getByRole('region', { name: 'Mutopia-Treffer' });
+  const results = dialog.getByRole('region', { name: 'Suchtreffer' });
   await results.getByText('Miniatur 8').waitFor();
   assert.ok(await results.evaluate(node => {
     node.scrollTop = node.scrollHeight;
@@ -473,6 +473,82 @@ test('library dialog keeps its controls visible while a long result list scrolls
   assert.ok(closeBox && closeBox.y >= 0 && closeBox.y + closeBox.height <= 160);
   await close.tap();
   await dialog.waitFor({ state: 'detached' });
+});
+
+test('catalogue gives file upload and MIDI search the same visual weight on a phone', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 560 } });
+  await catalogue(page, []);
+  await page.goto(origin);
+  const styles = name => page.getByRole('button', { name, exact: true }).evaluate(button => {
+    const style = getComputedStyle(button);
+    return [style.backgroundColor, style.color, style.borderColor, style.borderRadius, style.fontWeight, button.offsetHeight];
+  });
+  assert.deepEqual(await styles('MIDI suchen'), await styles('Datei hochladen'));
+  assert.notDeepEqual(await styles('MIDI suchen'), await styles('Übestatistik'));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+test('library imports CC-licensed Mutopia editions and keeps archive-only sources openable', async t => {
+  const page = await pageFor(t, { viewport: { width: 390, height: 560 } });
+  await catalogue(page, []);
+  const sourceUrl = 'https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=656';
+  const archiveUrl = 'https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=100';
+  await page.route(/\/api\/library\?q=Lace$/, route => json(route, [
+    { id: '656', title: 'Lace', provider: 'Mutopia', edition: 'Original composition', license: 'CC BY-SA 3.0', sourceUrl },
+    { id: '100', title: 'French Suite no. 3', provider: 'Mutopia', edition: 'Bach-Gesellschaft', license: 'Public Domain',
+      sourceOnly: true, sourceUrl: archiveUrl },
+  ]));
+  await page.route(/\/api\/library$/, route => json(route, { id: 'cc-1', name: 'Lace' }));
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'MIDI suchen' }).click();
+  const dialog = page.getByRole('dialog', { name: 'MIDI suchen' });
+  const input = dialog.getByRole('searchbox');
+  await input.fill('Lace');
+  await input.press('Enter');
+  await dialog.getByText('Lace', { exact: true }).waitFor();
+  const cc = dialog.getByRole('listitem').filter({ has: page.getByText('Lace', { exact: true }) });
+  await cc.getByText('CC BY-SA 3.0').waitFor();
+  assert.equal(await cc.getByRole('link', { name: 'Notenblatt (PDF)' }).count(), 0);
+  assert.equal(await cc.getByRole('link', { name: 'Quelle' }).getAttribute('href'), sourceUrl);
+  const archive = dialog.getByRole('listitem').filter({ hasText: 'French Suite no. 3' });
+  assert.equal(await archive.getByRole('link', { name: 'Quelle öffnen' }).getAttribute('href'), archiveUrl);
+  assert.equal(await archive.getByRole('button', { name: 'Hinzufügen' }).count(), 0);
+  await cc.getByRole('button', { name: 'Hinzufügen' }).click();
+  await cc.getByText('Im Katalog', { exact: true }).waitFor();
+});
+
+test('a late announcement waits for the current dialog and shows plain text once', async t => {
+  const page = await pageFor(t);
+  await catalogue(page, []);
+  const release = deferred(), started = deferred();
+  t.after(() => release.resolve());
+  let claims = 0;
+  await page.route('**/api/announcement', async route => {
+    assert.equal(route.request().method(), 'POST');
+    if (++claims !== 1) return json(route, null);
+    started.resolve();
+    await release.promise;
+    return json(route, { id: 'note', title: 'Neues Update', text: 'Erste Zeile\n\n<strong>Nur Text</strong>' });
+  });
+  await page.goto(origin);
+  await page.getByRole('button', { name: 'MIDI suchen' }).click();
+  const search = page.getByRole('dialog', { name: 'MIDI suchen' });
+  const announcement = page.getByRole('dialog', { name: 'Neues Update' });
+  await started.promise;
+  const response = page.waitForResponse('**/api/announcement');
+  release.resolve();
+  await (await response).finished();
+  assert.equal(await announcement.count(), 0);
+  await search.getByRole('button', { name: 'Schließen' }).click();
+  await announcement.getByText('<strong>Nur Text</strong>', { exact: false }).waitFor();
+  assert.equal(await announcement.locator('strong').count(), 0);
+  await announcement.getByRole('button', { name: 'Schließen' }).click();
+  await announcement.waitFor({ state: 'detached' });
+  const nextClaim = page.waitForResponse('**/api/announcement');
+  await page.reload();
+  assert.equal(await (await nextClaim).json(), null);
+  await page.getByRole('button', { name: 'MIDI suchen' }).waitFor();
+  assert.equal(await announcement.count(), 0);
 });
 
 test('library dialog protects the catalogue scroll position behind its backdrop', async t => {
@@ -568,7 +644,7 @@ test('real library search stays in its own dialog and imports without entering p
   await page.keyboard.press('Enter');
   await input.fill('Miniatur');
   await input.press('Enter');
-  const results = dialog.getByRole('region', { name: 'Mutopia-Treffer' });
+  const results = dialog.getByRole('region', { name: 'Suchtreffer' });
   const mainResult = results.getByRole('listitem').filter({ has: page.getByText('Miniatur', { exact: true }) });
   const withoutSheet = results.getByRole('listitem').filter({ hasText: 'Miniatur ohne Blatt' });
   await withoutSheet.getByRole('link', { name: 'Quelle' }).waitFor();
@@ -592,6 +668,9 @@ test('real library search stays in its own dialog and imports without entering p
   await dialog.waitFor({ state: 'detached' });
   assert.equal(await searchButton.evaluate(control => control === document.activeElement), true);
   await tileButton(page, 'Miniatur').waitFor();
+  const sourceLink = page.getByRole('link', { name: 'Mutopia · Public Domain' });
+  assert.equal(await sourceLink.getAttribute('href'), `${remote}/cgibin/piece-info.cgi?id=30`);
+  assert.equal(await sourceLink.getAttribute('title'), 'Breitkopf & Härtel, 1890');
   assert.equal(downloadCount, 1);
   assert.equal(await practiceView(page).isVisible(), false);
   assert.deepEqual(await (await page.request.get(`${base}api/recent`)).json(), []);
@@ -965,7 +1044,7 @@ test('Weiterüben uses the readable primary button colors and wraps on a phone',
     title: 'Eine lange MIDI-Aufnahme mit einem ausführlichen Namen für die schmale Katalogansicht', state: { loop: [2, 5], bar: 2 } }] }));
   await page.goto(origin);
   const resume = page.getByRole('button', { name: /^Weiterüben ·/ });
-  const upload = page.getByRole('button', { name: 'Hochladen', exact: true });
+  const upload = page.getByRole('button', { name: 'Datei hochladen', exact: true });
   const colors = button => button.evaluate(node => {
     const { color, backgroundColor } = getComputedStyle(node);
     return { color, backgroundColor };

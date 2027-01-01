@@ -33,6 +33,20 @@ const constantTime = (a, b) => {
 };
 const validKey = value => typeof value === 'string' && value.length >= 20 && value.length <= 200 && !/[^\x20-\x7e]/.test(value);
 const cleanText = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, max) : '';
+const announcementId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(value);
+const validateAnnouncementReceipts = store => isObject(store) && Object.entries(store).every(([id, receipts]) =>
+  isAccountId(id) && Array.isArray(receipts) && receipts.every(announcementId));
+
+async function readAnnouncement(file) {
+  try {
+    const info = await fileInfo(file);
+    if (!info || info.size > 16 * 1024) return null;
+    const config = JSON.parse(await readFile(file, 'utf8'));
+    if (!isObject(config) || !announcementId(config.id)) return null;
+    const title = cleanText(config.title, 100), text = cleanText(config.text, 4000);
+    return title && text ? { id: config.id, title, text } : null;
+  } catch { return null; } // An optional operator notice must never block the app.
+}
 const profileSlots = ['1', '2', '3'];
 const validateProfiles = store => isObject(store) && Object.entries(store).every(([id, slots]) => isAccountId(id)
   && isObject(slots) && Object.entries(slots).every(([slot, profile]) => profileSlots.includes(slot) && PracticeProfiles.read(profile)));
@@ -138,6 +152,8 @@ export function createServer(options = {}) {
     quota(options.maxMediaBytes ?? process.env.MAX_MEDIA_BYTES, 512 * 1024 * 1024),
     quota(options.maxMediaFiles ?? process.env.MAX_MEDIA_FILES, 1000));
   const library = createMutopia(options.libraryFetch);
+  const announcementFile = path.join(dataDir, 'announcement.json');
+  const receipts = new JsonStore(path.join(dataDir, 'announcement-receipts.json'), {}, validateAnnouncementReceipts);
   const plays = new JsonStore(path.join(dataDir, 'plays.json'), [], validatePlays);
   const fingers = new JsonStore(path.join(dataDir, 'fingers.json'), {}, validateFingers);
   const profileFile = path.join(dataDir, 'profiles.json');
@@ -147,7 +163,7 @@ export function createServer(options = {}) {
   const retired = createRetiredAccounts(dataDir, {
     archiveExtra: async (id, target) => {
       let ok = true;
-      for (const [file, store] of [['fingers.json', fingers], ['profiles.json', profiles]]) {
+      for (const [file, store] of [['fingers.json', fingers], ['profiles.json', profiles], ['announcement-receipts.json', receipts]]) {
         try {
           await store.assertAvailable();
           const current = await store.load();
@@ -479,6 +495,21 @@ export function createServer(options = {}) {
         await withProfiles(() => profiles.update(draft => { (draft[user.id] ??= {})[slot] = value; }));
         return sendJson(res, 200, { slot, profile: value });
       }
+    }
+
+    if (step === 'announcement' && route.length === 2 && method === 'POST') {
+      const notice = await readAnnouncement(announcementFile);
+      if (!notice) return sendJson(res, 200, null);
+      const claimed = await personal(async () => {
+        if ((await receipts.load())[user.id]?.includes(notice.id)) return null;
+        return receipts.update(draft => {
+          const seen = draft[user.id] ??= [];
+          if (seen.includes(notice.id)) return null;
+          seen.push(notice.id);
+          return notice;
+        });
+      });
+      return sendJson(res, 200, claimed);
     }
 
     if (step === 'library' && route.length === 2) {

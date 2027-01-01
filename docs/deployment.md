@@ -30,6 +30,30 @@ Der Container läuft ohne Root als UID/GID `1000:1000`. Das Host-Datenverzeichni
 
 Beim Upgrade von v1.2.0 übernimmt v1.2.1 die Einladungen in `users.json` und ersetzt diese Datei atomar. `invites.json` und `session.key` bleiben erhalten. Für einen Rollback auf v1.2.0 die gesicherte Kopie des **gesamten** Datenbestands zusammen mit dem alten Image verwenden; nicht nur das Image wechseln. Ein Datenverzeichnis darf nur von **einer** laufenden Instanz beschrieben werden. Der Katalog hat standardmäßig eine Obergrenze von 512 MiB und 1.000 Dateien (`MAX_MEDIA_BYTES`, `MAX_MEDIA_FILES`); vorhandene Dateien werden beim Upgrade nicht wegen der Obergrenze gelöscht.
 
+## Mutopia: Suchtreffer und Direktimport
+
+Die Suche zeigt passende Klavierfassungen mit einem MIDI-Link oder einem als MIDI gekennzeichneten Archiv. Die Suche lädt weder MIDI noch PDF. Ein Treffer ist keine Aussage darüber, dass die Datei in Levi’s importiert werden kann.
+
+**Hinzufügen** erscheint für jeden Mutopia-Eintrag mit genau einer direkten MIDI-Datei — unabhängig von der genannten Lizenz, dem Ausgabejahr oder einer Bearbeitung. Levi’s prüft beim Import erneut, dass die Fassung noch eine direkte MIDI bietet, und speichert erst, wenn der MIDI-Parser und der Notensatz die Datei verarbeiten können. Mutopia verbreitet jede Fassung als freien Download unter der im Eintrag genannten Lizenz (`Public Domain` oder eine Creative-Commons-Lizenz); Lizenz und Quellseite werden mit jedem importierten Stück gespeichert und auf der Katalogkachel als Link zur konkreten Ausgabe angezeigt.
+
+Liegt die Musik nur in einem archivierten MIDI-Satz vor (etwa mehrteilige Werke), bleibt der Treffer über **Quelle öffnen** sichtbar. Die App entpackt solche Archive nicht. Der Upload bereits vorhandener MIDI-Dateien bleibt ein eigener Weg.
+
+## Hinweise und Release-Notizen
+
+Für eine Mitteilung an alle Konten auf dem Docker-Host im **bereits gebundenen Datenverzeichnis** die Datei `announcement.json` hinterlegen (im Container: `/data/announcement.json`). Beispiel:
+
+```json
+{
+  "id": "update-midi-suche-1",
+  "title": "Neu in Levi’s Piano School",
+  "text": "Die MIDI-Suche zeigt mehr Fassungen.\n\nViel Spaß beim Üben!"
+}
+```
+
+Die Datei muss für den Container-Nutzer lesbar sein. Am besten zunächst eine temporäre Datei im selben Verzeichnis schreiben und sie anschließend in `announcement.json` umbenennen. Keine neue Bindung, kein Rebuild und kein Neustart sind nötig. Die App prüft die Datei beim Öffnen des Katalogs nach Anmeldung oder Neuladen und zeigt höchstens eine aktive Meldung als Klartext. Die ID darf bis zu 80 Buchstaben, Ziffern, `-` und `_` enthalten und beginnt alphanumerisch; Tippfehler im Titel oder Text lassen sich bei gleicher ID korrigieren, ohne bei bereits erreichten Konten ein zweites Pop-up zu öffnen. Für eine neue Mitteilung eine neue ID vergeben; zum Abschalten die Datei entfernen. Es gibt keine Warteschlange: Wer eine abgelöste Mitteilung noch nicht gesehen hat, erhält nur die aktuell hinterlegte.
+
+`announcement-receipts.json` verwaltet ausschließlich der Server. Er speichert die Zustellung pro Konto vor der Antwort, damit parallele Tabs dieselbe Mitteilung nicht doppelt öffnen. Bei einem Verbindungsabbruch genau während der Zustellung kann die Meldung ausbleiben. Beide Dateien gehören in die Datensicherung, nicht ins Git.
+
 ## Übungsdaten
 
 Seit v1.10.0 liegen gespeicherte Profile in `profiles.json` im selben Datenverzeichnis und gehören zur Sicherung. Die Datei entsteht beim ersten Speichern; bestehende Daten brauchen keine Umwandlung.

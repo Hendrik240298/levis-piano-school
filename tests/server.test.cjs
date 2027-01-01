@@ -307,12 +307,108 @@ test('server: plays feed the personal recently-played list', async () => {
 
 const TEST_MIDI = Buffer.from('4d546864000000060000000100604d54726b0000000c00903c4060803c0000ff2f00', 'hex');
 
-test('library: search eligible sources without writes, then import the exact MIDI once', async () => {
+test('announcements are claimed once per account across parallel tabs and restart', async () => {
+  let running = await startServer();
+  const { base, dataDir } = running;
+  const admin = await setup(base);
+  const file = path.join(dataDir, 'announcement.json');
+  const route = '/api/announcement';
+  const claim = async user => {
+    const res = await user.call('POST', route);
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  try {
+    assert.deepEqual(await claim(admin), null);
+    writeFileSync(file, '{invalid');
+    assert.deepEqual(await claim(admin), null);
+    assert.equal((await admin.call('GET', '/api/health')).status, 200);
+    const announcement = { id: 'release-1', title: 'Neues Update', text: 'Erste Zeile\n\nZweite Zeile' };
+    writeFileSync(file, JSON.stringify(announcement));
+    assert.equal((await client(base).call('POST', route)).status, 401);
+    assert.equal((await admin.call('POST', route, { headers: { origin: 'https://other.invalid' } })).status, 403);
+    const secondTab = client(base);
+    secondTab.cookie = admin.cookie;
+    assert.deepEqual((await Promise.all([claim(admin), claim(secondTab)])).filter(Boolean), [announcement]);
+    const invited = client(base);
+    await invite(admin).then(async key => {
+      assert.equal((await invited.call('POST', '/api/register', { json: { username: 'Levi', key } })).status, 200);
+    });
+    assert.deepEqual(await claim(invited), announcement);
+    await running.stop({ keep: true });
+    running = await startServer({ dataDir, allowSetup: false });
+    const restarted = client(running.base);
+    restarted.cookie = admin.cookie;
+    assert.deepEqual(await claim(restarted), null);
+    const next = { ...announcement, id: 'release-2' };
+    writeFileSync(file, JSON.stringify(next));
+    assert.deepEqual(await claim(restarted), next);
+    writeFileSync(file, JSON.stringify(announcement));
+    assert.deepEqual(await claim(restarted), null, 'an earlier ID stays read');
+  } finally { await running.stop(); }
+});
+
+test('library: import every Mutopia edition with one direct MIDI, whatever its license or dating', async () => {
+  const { createMutopia } = await import('../server/mutopia.mjs');
+  const origin = 'https://www.mutopiaproject.org';
+  // entry: [instrument, edition, license?, assets?] where assets 'archive' or 'two' means no single direct MIDI.
+  const editions = new Map([
+    ['1778', ['Piano', 'E. Fromont (1905)']], ['263', ['Piano', 'Reproduction of original edition (1902)']],
+    ['37', ['Piano', 'Dover Edition']], ['656', ['Piano', 'Original composition', 'Creative Commons Attribution-ShareAlike 3.0']],
+    ['4', ['Harpsichord, Piano', 'Unknown']], ['70', ['Piano', 'Bach-Gesellschaft Ausgabe, 1850', 'Public Domain', 'archive']],
+    ['71', ['Piano', 'Bach-Gesellschaft Ausgabe, 1850', 'Public Domain', 'two']],
+    ['9981', ['Piano, Violin', 'C. F. Peters, 1880']],
+  ]);
+  const library = createMutopia(async input => {
+    const url = new URL(input);
+    if (/^\/ftp\//.test(url.pathname)) return new Response(TEST_MIDI);
+    const id = url.searchParams.get('id');
+    if (!id) return new Response(`<table>${[...editions].map(([key, [instrument]]) =>
+      `<tr><td>Test</td><td><a href="cgibin/piece-info.cgi?id=${key}">Miniatur ${key}</a></td><td></td><td>${instrument}</td></tr>`).join('')}</table>`);
+    const [instrument, edition, license = 'Public Domain', assets = 'midi'] = editions.get(id);
+    const files = assets === 'two'
+      ? `<a href="${origin}/ftp/Fixture/one.mid">MIDI file</a><a href="${origin}/ftp/Fixture/two.mid">MIDI file</a>`
+      : assets === 'archive'
+        ? `<a href="${origin}/ftp/Fixture/miniature.zip">MIDI files (zipped)</a>`
+        : `<a href="${origin}/ftp/Fixture/test.mid">MIDI file</a><a href="${origin}/ftp/Fixture/test-a4.pdf">PDF file</a>`;
+    return new Response(`<tr><td><b>Instrument(s):</b> ${instrument}</td><td><b>Source:</b> ${edition}</td><td><b>Copyright:</b> ${license}</td></tr>${files}`);
+  });
+  const items = await library.search('Miniatur');
+  assert.deepEqual(items.filter(item => !item.sourceOnly).map(item => item.id).sort(), ['1778', '263', '37', '4', '656']);
+  assert.deepEqual(items.filter(item => item.sourceOnly).map(item => item.id).sort(), ['70', '71']);
+  const cc = items.find(item => item.id === '656');
+  assert.equal(cc.license, 'Creative Commons Attribution-ShareAlike 3.0');
+  assert.equal(cc.sheetUrl, `${origin}/ftp/Fixture/test-a4.pdf`);
+  const imported = await library.download('656');
+  assert.deepEqual(imported.source, { provider: 'Mutopia', id: '656', edition: 'Original composition',
+    license: 'Creative Commons Attribution-ShareAlike 3.0', sourceUrl: `${origin}/cgibin/piece-info.cgi?id=656` });
+  assert.equal(imported.filename, 'Miniatur 656.mid');
+  assert.deepEqual(imported.data, TEST_MIDI);
+  await assert.rejects(library.download('70'), { status: 404 });
+  await assert.rejects(library.download('71'), { status: 404 });
+});
+
+test('library: a source with a MIDI archive is findable but is not downloaded', async () => {
+  const { createMutopia } = await import('../server/mutopia.mjs');
+  const library = createMutopia(async input => {
+    const url = new URL(input);
+    if (url.pathname === '/piece-list.html') return new Response(`<table>${['70', '71'].map(id =>
+      `<tr><td>Test</td><td><a href="cgibin/piece-info.cgi?id=${id}">Sonata ${id}</a></td><td>Op. 27, No. 2</td><td>Piano</td></tr>`).join('')}</table>`);
+    assert.equal(url.pathname, '/cgibin/piece-info.cgi');
+    const label = url.searchParams.get('id') === '70' ? 'MIDI files (zipped)' : 'LilyPond files (zipped)';
+    return new Response(`<tr><td><b>Instrument(s):</b> Piano</td><td><b>Source:</b> Berners, 1908</td><td><b>Copyright:</b> Public Domain</td></tr>
+      <a href="https://www.mutopiaproject.org/ftp/Fixture/sonata.zip">${label}</a>`);
+  });
+  assert.deepEqual((await library.search('Op. 27 No. 2')).map(({ id, sourceOnly }) => [id, sourceOnly]), [['70', true]]);
+  await assert.rejects(library.download('70'), { status: 404 });
+});
+
+test('library: search lists every edition with one direct MIDI without writes, then imports the exact MIDI once', async () => {
   const origin = 'https://www.mutopiaproject.org';
   const file = `${origin}/ftp/Fixture/Study/study`;
   const row = (id, instrument = 'Piano') => `<tr><td>Test &amp; Sohn</td><td><a href="cgibin/piece-info.cgi?id=${id}">Übungsstück</a></td><td>Op. 3</td><td>${instrument}</td></tr>`;
   const requests = [];
-  let midiBytes = 'bad file', eligible = true, offline = false;
+  let midiBytes = 'bad file', direct = true, offline = false;
   const libraryFetch = async (input, options) => {
     const url = new URL(input);
     requests.push(url);
@@ -324,13 +420,13 @@ test('library: search eligible sources without writes, then import the exact MID
       const id = url.searchParams.get('id');
       assert.notEqual(id, '21');
       if (id === '26') return new Response(null, { status: 404 });
-      const midi = id === '24' ? 'https://other.invalid/ftp/study' : file;
+      const midi = !direct ? null : id === '24' ? 'https://other.invalid/ftp/study.mid' : `${file}.mid`;
       const source = id === '27' ? 'Unpublished manuscript, 1850' : `Breitkopf &amp; Härtel, ${id === '22' ? '2000' : '1890'}`;
       return new Response(`<table><tr><td><b>Instrument(s):</b> Piano</td></tr>
         <tr><td><b>Source:</b> ${source}</td>
-        <td><b>Copyright:</b> <a href="../legal.html#publicdomain">${id === '23' || !eligible ? 'CC BY 4.0' : 'Public Domain'}</a></td></tr>
+        <td><b>Copyright:</b> <a href="../legal.html#publicdomain">${id === '23' ? 'CC BY 4.0' : 'Public Domain'}</a></td></tr>
         ${id === '25' ? '<tr><td><b>Arranger:</b> A modern arranger</td></tr>' : ''}
-        <tr><td><a href="${midi}.mid">MIDI file</a></td>
+        <tr><td>${midi ? `<a href="${midi}">MIDI file</a>` : ''}</td>
         <td><a href="${file}-a4.pdf">A4 PDF files</a></td></tr></table>`);
     }
     assert.equal(url.href, `${file}.mid`);
@@ -346,32 +442,38 @@ test('library: search eligible sources without writes, then import the exact MID
     assert.equal(requests.length, 0);
     assert.equal((await admin.call('POST', '/api/setup', { json: { username: 'Hendrik', key: ADMIN_KEY } })).status, 200);
     assert.deepEqual(await catalogue(), []);
-    assert.equal((await add('27')).status, 404, 'a date alone does not establish a published edition');
+    assert.equal((await add('21')).status, 404, 'a piece outside the piano index has nothing to import');
     const response = await admin.call('GET', search);
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), [{ id: '20', title: 'Übungsstück', composer: 'Test & Sohn', catalogue: 'Op. 3',
+    const results = await response.json();
+    assert.deepEqual(results.filter(item => !item.sourceOnly).map(item => item.id).sort(), ['20', '22', '23', '25', '27']);
+    assert.deepEqual(results.filter(item => item.sourceOnly), []);
+    assert.deepEqual(results.find(item => item.id === '20'), { id: '20', title: 'Übungsstück', composer: 'Test & Sohn', catalogue: 'Op. 3',
       provider: 'Mutopia', edition: 'Breitkopf & Härtel, 1890', license: 'Public Domain',
-      sourceUrl: `${origin}/cgibin/piece-info.cgi?id=20`, sheetUrl: `${file}-a4.pdf` }]);
+      sourceUrl: `${origin}/cgibin/piece-info.cgi?id=20`, sheetUrl: `${file}-a4.pdf` });
+    assert.equal(results.find(item => item.id === '22').edition, 'Breitkopf & Härtel, 2000');
+    assert.equal(results.find(item => item.id === '23').license, 'CC BY 4.0');
     assert.ok(requests.every(url => !url.pathname.endsWith('.mid') && !url.searchParams.has('q')));
     assert.deepEqual(await catalogue(), []);
     assert.equal((await add('https://other.invalid/path')).status, 400);
-    assert.equal((await add('22')).status, 404);
+    assert.equal((await add('24')).status, 404, 'a MIDI link off Mutopia is no direct import');
     assert.equal((await add('20')).status, 422);
     // Valid SMF input that cannot open in the app: the note spans over 1,500 bars.
     midiBytes = Buffer.from('4d546864000000060000000100604d54726b0000000e00903c40ffff7f803c0000ff2f00', 'hex');
     assert.equal((await add('20')).status, 422);
     assert.deepEqual(await catalogue(), []);
-    eligible = false;
+    direct = false;
     const count = requests.filter(url => url.pathname.endsWith('.mid')).length;
-    assert.equal((await add('20')).status, 404, 'import checks the current licence');
+    assert.equal((await add('20')).status, 404, 'the import revalidates the direct MIDI on the current detail page');
     assert.equal(requests.filter(url => url.pathname.endsWith('.mid')).length, count);
-    eligible = true;
+    direct = true;
     midiBytes = TEST_MIDI;
     const added = await add('20');
     assert.equal(added.status, 200);
     const item = await added.json();
     assert.equal(item.name, 'Übungsstück');
-    assert.equal(item.source.sourceUrl, `${origin}/cgibin/piece-info.cgi?id=20`);
+    assert.deepEqual(item.source, { provider: 'Mutopia', id: '20', edition: 'Breitkopf & Härtel, 1890',
+      license: 'Public Domain', sourceUrl: `${origin}/cgibin/piece-info.cgi?id=20` });
     assert.equal((await (await add('20')).json()).id, item.id);
     assert.deepEqual(await catalogue(), [item]);
     const stored = await admin.call('GET', `/api/music/${item.id}/file`);
