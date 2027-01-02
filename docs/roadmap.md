@@ -19,6 +19,8 @@ Levi's Piano School soll den Einstieg ins Klavierspielen leicht machen und beim 
 
 ## Als Nächstes, wenn es beim Üben hilft
 
+- [x] **Notenbild zum Mitlesen:** Tonart und Vorzeichen setzen, Rhythmus mit Balken gruppieren und Zeichenabstände aus ihren Konturen bestimmen. [Satzregeln und Vergleichsmethode](notensatz.md).
+- [ ] **Gesetzte Noten als eigene Quelle prüfen:** Eine mitgebrachte Partitur passgenau zur MIDI-Fassung verknüpfen, damit Auftakt, Stimmen und Phrasierung nicht aus Spieldaten erraten werden müssen.
 - [ ] **Durchspielen ohne Stopp:** Notenbild ohne Tastenhinweise, optionaler Einzähler/Metronom. Rhythmus nur bei bekanntem Bezugstempo und nach Prüfung der MIDI- und Audiolatenz rückmelden. Zuerst eine nachvollziehbare Stelle nennen statt einer Genauigkeitsnote.
 - [ ] **Abschnitte merken:** mehrere benannte Stellen pro Stück, z. B. „Übergang Takt 3 → 4“, unabhängig vom letzten Cursor. Später gezielt eine ältere Stelle ohne Hilfen abrufen.
 - [ ] **Eigene Bibliothek organisieren:** Suche und Stückmetadaten, sobald die Sammlung unübersichtlich wird; verschiedene Fassungen bewusst getrennt halten. Für problematische MIDI-Dateien eine manuelle Handzuordnung statt mehr Heuristiken.

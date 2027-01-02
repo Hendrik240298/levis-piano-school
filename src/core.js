@@ -24,7 +24,7 @@ const Piano = (() => {
     if (format > 1 || ppq & 0x8000) throw new Error('Unterstützt: MIDI Typ 0 und 1 mit normalem Takt-Raster (PPQ).');
     if (!ppq || !count || (format === 0 && count !== 1)) bad();
     at += header - 6;
-    const notes = [], meters = [], tempos = [], names = new Map();
+    const notes = [], meters = [], tempos = [], keys = [], names = new Map();
     const releases = Array.from({ length: 16 }, () => []);
     let fileEnd = 0;
     const decoder = new TextDecoder();
@@ -52,6 +52,10 @@ const Piano = (() => {
           if (kind === 0x51 && len === 3) {
             const us = bytes[at] * 65536 + bytes[at + 1] * 256 + bytes[at + 2];
             if (us) tempos.push({ tick, us });
+          }
+          if (kind === 0x59 && len === 2) {
+            const fifths = view.getInt8(at), mode = bytes[at + 1];
+            if (fifths >= -7 && fifths <= 7 && mode <= 1) keys.push({ tick, fifths, minor: mode === 1 });
           }
           if (kind === 3 && !names.has(track)) names.set(track, decoder.decode(bytes.subarray(at, at + Math.min(len, 128))));
           at += len;
@@ -109,7 +113,7 @@ const Piano = (() => {
       release(fileEnd);
     }
     notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
-    return { ppq, notes, meters, tempos, names };
+    return { ppq, notes, meters, tempos, keys, names };
   }
 
   function lastAt(values, value, key) {
@@ -145,11 +149,12 @@ const Piano = (() => {
     };
   }
 
-  function makeScore({ ppq, notes, meters = [], tempos = [], names = new Map() }) {
+  function makeScore({ ppq, notes, meters = [], tempos = [], keys = [], names = new Map() }) {
     const grid = tick => Math.round(tick * 8 / ppq);
     const meterAt = new Map([[0, { num: 4, den: 4 }]]);
     for (const m of meters) meterAt.set(m.tick, m);
     const changes = [...meterAt].sort(([a], [b]) => a - b);
+    const keyChanges = [...new Map(keys.map(key => [key.tick, { ...key, gridTick: grid(key.tick) }])).values()].sort((a, b) => a.tick - b.tick);
     const handOf = new Map();
     const explicitHands = new Map();
     for (const [track, label] of names) {
@@ -157,6 +162,19 @@ const Piano = (() => {
       if (/^(?:left(?: hand)?|linke? hand|lh)$/i.test(label.trim())) explicitHands.set(track, 'left');
       if (/\b(right(?: hand)?|rechte? hand|rh)\b/i.test(label)) handOf.set(track, 'right');
       if (/\b(left(?: hand)?|linke? hand|lh)\b/i.test(label)) handOf.set(track, 'left');
+    }
+    // LilyPond piano exports often name the two staves "up:" and "down:".
+    // Require the pair on the only two sounding tracks; never guess across an ensemble.
+    {
+      const tracks = [...new Set(notes.map(note => note.track))];
+      if (tracks.length === 2 && tracks.every(track => !handOf.has(track))) {
+        const upper = tracks.find(track => /^up:?$/i.test(names.get(track)?.trim() ?? ''));
+        const lower = tracks.find(track => /^down:?$/i.test(names.get(track)?.trim() ?? ''));
+        if (upper !== undefined && lower !== undefined) {
+          handOf.set(upper, 'right');
+          handOf.set(lower, 'left');
+        }
+      }
     }
     const ordered = [...notes].sort((a, b) => a.start - b.start || a.pitch - b.pitch);
     const hands = new Set(ordered.map(note => explicitHands.get(note.track)));
@@ -192,24 +210,53 @@ const Piano = (() => {
       bars.push(bar);
       rawStart = rawEnd;
     }
-    engraveDurations(bars, timed, grid);
-    return { bars, events, timed, clock, explicitFingeringHands };
+    engraveDurations(bars, timed, ordered, grid, ppq);
+    return { bars, events, timed, clock, keyChanges, explicitFingeringHands };
   }
 
   const noteValues = [32, 24, 16, 12, 8, 6, 4, 3, 2, 1];
+  const RELEASE_TOLERANCE = 1.05; // engraving grid units, not playback ticks
 
-  function engraveDurations(bars, notes, grid) {
+  function engraveDurations(bars, notes, ordered, grid, ppq) {
+    const nextAttack = new Map();
+    const starts = { right: Infinity, left: Infinity };
+    // Chord members share the next distinct attack of their hand.
+    for (let end = notes.length; end > 0;) {
+      let first = end - 1;
+      while (first > 0 && notes[first - 1].tick === notes[end - 1].tick) first--;
+      for (let i = first; i < end; i++) nextAttack.set(notes[i], starts[notes[i].hand]);
+      for (let i = first; i < end; i++) starts[notes[i].hand] = notes[i].tick;
+      end = first;
+    }
     let segments = 0;
     for (const note of notes) {
       let prior = null;
       for (let i = note.bar; i < bars.length && bars[i].rawStart < note.rawEnd; i++) {
         const bar = bars[i], crosses = note.rawEnd > bar.rawEnd;
         let tick = i === note.bar ? note.tick : bar.start;
-        const limit = crosses ? bar.end : Math.min(bar.end, Math.max(tick + 1, grid(note.rawEnd)));
+        let limit = crosses ? bar.end : Math.min(bar.end, Math.max(tick + 1, grid(note.rawEnd)));
+        // A representable duration is evidence, not noise. Otherwise look
+        // for a simple value within one engraving unit of the release.
+        const target = note.rawEnd * 8 / ppq;
+        const isOnGrid = Math.abs(Math.round(target) - target) * ppq / 8 <= 1;
+        if (i === note.bar && !crosses && !isOnGrid && !noteValues.includes(limit - tick)) {
+          const next = nextAttack.get(note);
+          const cost = end => Math.abs(end - target) - (end === next || end === bar.end ? .35 : 0);
+          let bestCost = Infinity, chosen = limit;
+          for (const len of noteValues) {
+            const end = tick + len;
+            if (end > bar.end || Math.abs(end - target) > RELEASE_TOLERANCE
+              || (limit > next ? end < next : end > next)) continue;
+            const score = cost(end);
+            if (score < bestCost) { bestCost = score; chosen = end; }
+          }
+          limit = chosen;
+        }
         while (tick < limit) {
           if (++segments > 120000) throw new Error('Diese MIDI-Datei enthält zu viele Notenabschnitte und wird nicht unterstützt.');
           const end = tick + noteValues.find(value => value <= limit - tick);
-          bar.notated.push({ pitch: note.pitch, hand: note.hand, tick, end, attack: prior === null,
+          bar.notated.push({ pitch: note.pitch, hand: note.hand, tick, end, attack: prior === null, sourceIndex: note.index,
+            rawAttack: prior === null ? ordered[note.index].start : null,
             fingerIndex: prior === null ? note.index : null,
             tieFrom: prior === null ? null : prior.bar === i ? prior.tick : 'bar', tieOut: end === limit && crosses });
           prior = { bar: i, tick };

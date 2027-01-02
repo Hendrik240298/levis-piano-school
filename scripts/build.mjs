@@ -13,6 +13,7 @@ const glyphCodes = {
   whole: 0xe0a2,
   half: 0xe0a3,
   black: 0xe0a4,
+  flat: 0xe260,
   sharp: 0xe262,
   natural: 0xe261,
   flagUp1: 0xe240,
@@ -37,8 +38,9 @@ for (const [name, code] of Object.entries(glyphCodes)) {
   const glyph = font.charToGlyph(String.fromCodePoint(code));
   if (!glyph.index) throw new Error(`Missing Bravura glyph: ${name} (U+${code.toString(16)})`);
   const outline = glyph.getPath(0, 0, 40);
-  const { x1, x2 } = outline.getBoundingBox();
-  glyphs[name] = [Math.round(x1 * 100) / 100, Math.round(x2 * 100) / 100, outline.toPathData(2)];
+  const { x1, x2, y1, y2 } = outline.getBoundingBox();
+  const round = n => Math.round(n * 100) / 100;
+  glyphs[name] = [round(x1), round(x2), outline.toPathData(2), round(y1), round(y2)];
 }
 
 const markers = {

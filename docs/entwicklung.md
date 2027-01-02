@@ -23,7 +23,7 @@ npm run test:browser
 | --- | --- |
 | `src/index.html`, `src/styles.css` | Interface, Texte und responsive Ansichten |
 | `src/core.js` | MIDI-Parser, Notendauern, Tempo, Warte- und Tempo-Logik |
-| `src/score.js`, `src/ui.js` | Notensatz, Klaviatur, Touch- und Browser-Steuerung, Web MIDI |
+| `src/score.js`, `src/ui.js` | [Notensatz und Layout](notensatz.md), Klaviatur, Touch- und Browser-Steuerung, Web MIDI |
 | `src/fingering.js` | Fingersatz-Regeln und Neuberechnung an eigenen Setzungen |
 | `src/audio.js` | MIDI-Referenzwiedergabe mit Web Audio |
 | `src/app.js` | Anmeldung, Katalog, Übungsprotokoll und Feedback im Server-Modus |
