@@ -5,7 +5,7 @@ name: levis-piano-school
 services:
   app:
     build: .
-    image: levis-piano-school:1.13.2
+    image: levis-piano-school:1.13.3
     container_name: levis-piano-school
     restart: unless-stopped
     ports:

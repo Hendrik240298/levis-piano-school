@@ -72,10 +72,11 @@ html:not([data-hosted="1"]) #hosted-gate,html[data-hosted="1"] main.app:not(.hos
 .finger-picker{flex-wrap:wrap;width:max-content;overflow:auto}.finger-pitch{flex-basis:100%;padding:0 3px;color:var(--muted);font:650 .75rem var(--mono)}
 .bar-number-touch{display:none}
 @media(pointer:coarse){
-  .bar-number-native,#bar-number{display:none}
+  .bar-number-native,#bar-number,.loop-field input{display:none}
   .bar-number-touch{display:inline-block}
 }
-#bar-touch{background:var(--paper);border:1px solid var(--line);border-radius:5px;width:3.85rem;min-height:44px;color:var(--ink);font:1rem var(--mono)}
+#bar-touch,.loop-boundary{background:var(--paper);border:1px solid var(--line);border-radius:5px;width:3.85rem;min-height:44px;color:var(--ink);font:1rem var(--mono)}
+.loop-field{display:flex;align-items:center;gap:5px}
 dialog.bar-picker{position:fixed;inset:auto;top:var(--bar-picker-top,50%);left:var(--bar-picker-left,50%);transform:translate(-50%,-50%);margin:0;width:min(92vw,320px);max-width:var(--bar-picker-width,92vw);max-height:var(--bar-picker-height,86dvh)}
 .bar-picker .sheet-inner{max-height:none}
 .bar-picker output{font:600 1.15rem var(--mono);min-height:1.6em}

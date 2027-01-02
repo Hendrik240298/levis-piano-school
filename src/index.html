@@ -91,8 +91,16 @@
         <span id="bpm" class="bpm" title="Aktuelles Tempo"></span>
       </div>
       <div id="loop-tools" class="loop-tools" hidden>
-        <label for="loop-from">Von Takt <input id="loop-from" type="number" min="1" inputmode="numeric" step="1"></label>
-        <label for="loop-to">Bis Takt <input id="loop-to" type="number" min="1" inputmode="numeric" step="1"></label>
+        <div class="loop-field">
+          <label id="loop-from-label" for="loop-from">Von Takt</label>
+          <input id="loop-from" type="number" min="1" inputmode="numeric" step="1">
+          <button class="bar-number-touch loop-boundary" id="loop-from-touch" type="button" aria-labelledby="loop-from-label loop-from-touch" aria-haspopup="dialog">1</button>
+        </div>
+        <div class="loop-field">
+          <label id="loop-to-label" for="loop-to">Bis Takt</label>
+          <input id="loop-to" type="number" min="1" inputmode="numeric" step="1">
+          <button class="bar-number-touch loop-boundary" id="loop-to-touch" type="button" aria-labelledby="loop-to-label loop-to-touch" aria-haspopup="dialog">1</button>
+        </div>
         <button id="loop-pick" class="subtle" type="button" aria-pressed="false">Im Notenblatt wählen</button>
         <span id="loop-message" role="status"></span>
       </div>
@@ -114,7 +122,6 @@
     </div>
   </div>
   <button id="expand" class="rail" type="button" hidden aria-label="Bedienfeld ausklappen" title="Bedienfeld ausklappen"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></button>
-  <p class="banner error" id="practice-save-error" role="status" hidden></p>
   <p class="banner" id="fingering-status" role="status" hidden></p>
   <div class="panes" id="panes">
     <section class="pane pane-score" id="pane-score" aria-label="Notenblatt">

@@ -621,6 +621,79 @@ test('touching the collapsed bar locator opens a picker without shrinking notati
   await picker.getByRole('button', { name: 'Abbrechen' }).tap();
 });
 
+test('touch edits both loop boundaries without opening the system keyboard', async t => {
+  const page = await open(t, { width: 1024, height: 768 }, { isMobile: true, hasTouch: true });
+  await page.locator('#loop').tap();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+  await page.waitForFunction(() => visualViewport.width === 512);
+  await settleLayout(page);
+  const before = await practiceGeometry(page);
+  const from = page.locator('#loop-from, #loop-from-touch').filter({ visible: true });
+  const to = page.locator('#loop-to, #loop-to-touch').filter({ visible: true });
+  const picker = page.locator('#bar-picker');
+  const loop = () => Promise.all(['#loop-from', '#loop-to'].map(selector => page.locator(selector).inputValue()));
+  const initial = await loop();
+  await from.tap();
+  assert.equal(await page.evaluate(() => document.activeElement.matches('input:not([readonly])')), false,
+    'tapping the loop start must not focus a native number input');
+  await picker.waitFor({ timeout: 1500 });
+  assert.equal(await picker.getByRole('heading', { name: 'Von Takt', exact: true }).count(), 1);
+  assert.ok(await picker.evaluate(el => {
+    const r = el.getBoundingClientRect(), v = visualViewport;
+    return r.left >= v.offsetLeft && r.right <= v.offsetLeft + v.width
+      && r.top >= v.offsetTop && r.bottom <= v.offsetTop + v.height;
+  }), 'the keypad fits at retained browser zoom');
+  await picker.getByRole('button', { name: '2', exact: true }).tap();
+  await picker.getByRole('button', { name: 'Abbrechen' }).tap();
+  assert.deepEqual(await loop(), initial);
+  assert.equal(await from.evaluate(el => el === document.activeElement), true, 'cancel restores focus');
+
+  for (const [trigger, name, digit] of [[to, 'Bis Takt', '6'], [from, 'Von Takt', '2']]) {
+    await trigger.tap();
+    await picker.getByRole('heading', { name, exact: true }).waitFor();
+    const during = await practiceGeometry(page);
+    for (const selector of ['#score', '#keyboard', '#locator']) assert.deepEqual(during.boxes[selector], before.boxes[selector]);
+    await picker.getByRole('button', { name: digit, exact: true }).tap();
+    await picker.getByRole('button', { name: 'Übernehmen' }).tap();
+    assert.equal(await trigger.textContent(), digit);
+  }
+  assert.deepEqual(await loop(), ['2', '6']);
+  assert.equal(await page.locator('#bar-slider').inputValue(), '2');
+});
+
+const hybridBarEntries = [['loop-to', 'Bis Takt', 'Übernehmen'], ['bar-number', 'Zu Takt springen', 'Springen']];
+for (const [id, title, action] of hybridBarEntries) test(`with a fine primary pointer, touch uses the keypad for ${title} but the mouse still edits natively`, async t => {
+  const page = await open(t);
+  if (id === 'loop-to') await page.locator('#loop').click();
+  const field = page.locator(`#${id}`);
+  const picker = page.getByRole('dialog', { name: title, exact: true });
+  const cdp = await page.context().newCDPSession(page);
+  assert.equal(await page.evaluate(() => matchMedia('(pointer: fine)').matches), true);
+  await field.evaluate(input => {
+    window.touchedBar = false;
+    window.focusedBar = false;
+    input.addEventListener('pointerdown', e => { window.touchedBar = e.pointerType === 'touch'; });
+    input.addEventListener('focus', () => { window.focusedBar = true; });
+  });
+  const { x, y, width, height } = await field.boundingBox();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  assert.equal(await page.evaluate(() => window.touchedBar), true, 'the field got a real touch with a fine primary pointer');
+  await picker.waitFor({ timeout: 1500 });
+  assert.equal(await page.evaluate(() => window.focusedBar), false, 'the native field never takes focus on touch');
+  await picker.getByRole('button', { name: '5', exact: true }).click();
+  await picker.getByRole('button', { name: action, exact: true }).click();
+  assert.equal(await field.inputValue(), '5');
+  await field.click();
+  assert.equal(await field.evaluate(node => node === document.activeElement), true, 'a real mouse click still focuses the field');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('6');
+  await page.keyboard.press('Tab');
+  assert.equal(await field.inputValue(), '6');
+  assert.equal(await picker.isVisible(), false);
+});
+
 test('escaping the touch bar picker leaves loop boundary selection active', async t => {
   const page = await open(t, { width: 390, height: 570 }, { isMobile: true, hasTouch: true });
   await page.locator('#loop').tap();
@@ -679,9 +752,9 @@ test('a short visual viewport keeps practice panes and focused controls usable w
   assertPracticeFits(await practiceGeometry(page), 'after using both forms');
 });
 
-test('focused measure fields remain visible while typing above a short visual viewport', async t => {
-  const page = await open(t, { width: 1024, height: 768 }, { isMobile: true, hasTouch: true });
-  await page.locator('#loop').tap();
+test('native measure fields remain visible while typing above a short visual viewport', async t => {
+  const page = await open(t, { width: 1024, height: 768 }, { isMobile: true });
+  await page.locator('#loop').click();
   const resizeVisualHeight = async height => {
     await page.evaluate(height => {
       // Model keyboard occlusion without changing the layout viewport or zoom.
@@ -693,7 +766,7 @@ test('focused measure fields remain visible while typing above a short visual vi
   };
   for (const [id, height, value] of [['loop-from', 310, '2'], ['loop-to', 260, '6']]) {
     const field = page.locator(`#${id}`);
-    await field.tap();
+    await field.click();
     await resizeVisualHeight(height);
     await page.keyboard.press('Control+a');
     await page.keyboard.type(value);

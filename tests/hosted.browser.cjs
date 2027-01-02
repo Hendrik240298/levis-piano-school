@@ -804,6 +804,49 @@ test('real hosted journal saves a 128-pitch chord on exact retry and rejects a d
   assert.equal(packets.length, 4);
 });
 
+test('a practice-save retry stays out of the score and appears in the catalogue until saved', async t => {
+  const base = await loopback(t);
+  const page = await pageFor(t);
+  await fakeKeyboard(page);
+  assert.equal((await page.request.post(`${base}api/setup`, { data: { username: 'QuietSave', key: randomUUID() } })).status(), 200);
+  await page.goto(base);
+  await page.locator('.screen input[type=file]').setInputFiles({ name: 'Quiet.mid', mimeType: 'audio/midi', buffer: midi(65) });
+  const packets = [];
+  let outage = true;
+  await page.route('**/api/practice', route => {
+    packets.push(route.request().postDataJSON());
+    return outage ? json(route, { error: 'Testweise nicht verfügbar' }, 503) : route.continue();
+  });
+  await tileButton(page, 'Quiet').click();
+  await page.locator('#midi-box').waitFor();
+  const time = new Date();
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(+time + 1000));
+  const warning = page.getByText(/Übungsdaten noch nicht gespeichert/);
+  const response = code => page.waitForResponse(item => item.url() === `${base}api/practice` && item.status() === code);
+  const before = await page.locator('#score').boundingBox();
+  const failed = response(503);
+  await page.evaluate(() => window.testMidi([0x90, 65, 81]));
+  await page.clock.runFor(5000);
+  await failed;
+  await warning.first().waitFor({ state: 'attached' });
+  assert.equal(await warning.filter({ visible: true }).count(), 0, 'no save warning interrupts practice');
+  assert.deepEqual(await page.locator('#score').boundingBox(), before, 'the score does not reflow');
+
+  const stillFailed = response(503);
+  await back(page).click();
+  await stillFailed;
+  await page.locator('.screen').getByText(/versucht es erneut/).waitFor();
+  outage = false;
+  const saved = response(200);
+  await page.clock.runFor(5000);
+  await saved;
+  await warning.first().waitFor({ state: 'hidden' });
+  assert.deepEqual(packets, [packets[0], packets[0], packets[0]], 'the same unsaved batch is retried');
+  const journal = await (await page.request.get(`${base}api/practice/export`)).json();
+  assert.deepEqual(journal.takes[0].events, packets[0].events);
+});
+
 test('hosted exit immediately after a timed cue resumes at the next attack', async t => {
   const page = await pageFor(t);
   await fakeKeyboard(page);
@@ -1491,27 +1534,26 @@ test('one touch on a notehead or its digit works after scrubbing and reopening a
   const bar = page.locator('#bar-touch');
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x == null ? [] : [{ x, y }] });
-  const staff = await page.locator('.stream-pan').boundingBox();
-  assert.ok(staff, 'the scrollable score is laid out before swiping');
-  const x = staff.x + staff.width * .7, y = staff.y + staff.height / 2;
-  await touch('touchStart', x, y);
-  for (let i = 1; i <= 12; i++) await touch('touchMove', x - i * 18, y);
+  const visibleTarget = target => page.locator(target).evaluateAll(nodes => {
+    for (const node of nodes) {
+      const { left, top, width, height } = node.getBoundingClientRect();
+      const x = left + width / 2, y = top + height / 2;
+      const note = node.closest('[data-note]');
+      if (document.elementFromPoint(x, y)?.closest('[data-note]') === note) return { x, y, index: Number(note.dataset.note) };
+    }
+  });
+  const start = await visibleTarget('.fingering-number');
+  assert.ok(start && start.x > 216, 'an editable digit is visible before swiping');
+  await touch('touchStart', start.x, start.y);
+  for (let i = 1; i <= 12; i++) await touch('touchMove', start.x - i * 18, start.y);
   await touch('touchEnd');
   await page.waitForFunction(() => Number(document.querySelector('#bar-touch').textContent) > 1
     && !document.querySelector('#hint').textContent.includes('Position in der Notenzeile wählen'), null, { timeout: 3000 });
-  assert.equal(await picker.count(), 0, 'swiping itself does not open the picker');
+  assert.equal(await picker.count(), 0, 'a swipe beginning on a fingering digit still scrolls instead of editing');
 
   const saveFromVisibleTarget = async (target, finger) => {
     const position = await bar.textContent();
-    const point = await page.locator(target).evaluateAll(nodes => {
-      for (const node of nodes) {
-        const { left, top, width, height } = node.getBoundingClientRect();
-        const x = left + width / 2, y = top + height / 2;
-        const hit = document.elementFromPoint(x, y)?.closest('[data-note]');
-        const note = node.closest('[data-note]');
-        if (hit === note) return { x, y, index: Number(note.dataset.note) };
-      }
-    });
+    const point = await visibleTarget(target);
     assert.ok(point, `at least one ${target} is directly tappable`);
     await page.touchscreen.tap(point.x, point.y);
     await picker.waitFor({ timeout: 1500 });
@@ -1532,6 +1574,55 @@ test('one touch on a notehead or its digit works after scrubbing and reopening a
   const digit = await saveFromVisibleTarget('.fingering-number', 5);
   assert.deepEqual(await overrides(), { [note]: 4, [digit]: 5 });
 });
+
+for (const [source, finger] of [['.notes[data-note] .fingering-hit', 4], ['.fingering-number', 5]]) {
+  test(`one tablet tap on ${source} opens the fingering picker through a score redraw`, async t => {
+    const phrase = Array.from({ length: 16 }, (_, i) => [60 + i % 5]);
+    const { page, base, open, nextSave, overrides } = await realFingering(t, false, gripMidi(phrase, [[48]]), {
+      viewport: { width: 1024, height: 768 }, isMobile: true, hasTouch: true,
+    });
+    const profiles = `${base}api/profiles`;
+    const { accountId } = await (await page.request.get(profiles)).json();
+    const profile = { mode: 'wait', pace: 'free', rate: 1, view: 'scroll', fingering: true,
+      split: .72, keysTop: false, zoom: .69, visiblePanes: 'both' };
+    assert.equal((await page.request.post(profiles, { data: { accountId, slot: 1, profile } })).status(), 200);
+    await page.reload();
+    await open('Probe A');
+    assert.equal(await page.getByRole('button', { name: 'Profil 1', exact: true }).getAttribute('aria-pressed'), 'true');
+    await page.locator('#score .fingering-number').first().waitFor();
+    const point = await page.locator(source).evaluateAll(nodes => {
+      for (const node of nodes) {
+        const { left, top, width, height } = node.getBoundingClientRect();
+        const x = left + width / 2, y = top + height / 2;
+        const note = node.closest('[data-note]');
+        if (document.elementFromPoint(x, y)?.closest('[data-note]') === note) return { x, y, index: Number(note.dataset.note) };
+      }
+    });
+    assert.ok(point, 'a visible edit target must be tappable');
+    const oldScore = await page.locator('.stream-pan').elementHandle();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x == null ? [] : [{ x, y }] });
+    const picker = page.getByRole('dialog', { name: 'Fingersatz für diese Note' });
+    const bar = await page.locator('#bar-touch').textContent();
+
+    await touch('touchStart', point.x, point.y);
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport, 'height', { configurable: true, value: 680 });
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await oldScore.waitForElementState('hidden', { timeout: 1500 });
+    assert.equal(await oldScore.evaluate(node => node.isConnected), false, 'the tap started on the previous engraving');
+    await touch('touchEnd');
+    await picker.waitFor({ timeout: 1500 });
+    assert.equal(await page.locator('#bar-touch').textContent(), bar, 'editing is not a seek');
+    const saved = nextSave(finger);
+    await picker.getByRole('button', { name: String(finger), exact: true }).tap();
+    const response = await saved;
+    assert.equal(response.status(), 200);
+    assert.equal(response.request().postDataJSON().index, point.index);
+    assert.deepEqual(await overrides(), { [point.index]: finger });
+  });
+}
 
 test('hosted profiles restore on a fresh browser, including fingering, and stay private', async t => {
   const { page, base, credentials, toggle, firstDigit, open } = await realFingering(t, false);

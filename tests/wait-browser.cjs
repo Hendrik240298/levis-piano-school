@@ -295,6 +295,14 @@ const jump = async (page, value) => {
 };
 const loopTo = async (page, value) => {
   await page.locator('#loop').click();
+  const touch = page.locator('#loop-to-touch');
+  if (await touch.isVisible()) {
+    await touch.tap();
+    const picker = page.getByRole('dialog', { name: 'Bis Takt', exact: true });
+    for (const digit of String(value)) await picker.getByRole('button', { name: digit, exact: true }).tap();
+    await picker.getByRole('button', { name: 'Übernehmen', exact: true }).tap();
+    return;
+  }
   const end = page.locator('#loop-to');
   await end.fill(String(value));
   await end.press('Tab');
@@ -803,12 +811,62 @@ test('timed exact seek in a loop preserves the leading and trailing rests at the
   assert.equal(await count(page), '1 / 2');
 });
 
+for (const view of ['scroll', 'page']) test(`Free Wait wraps keyboard and notation together while the final key is held (${view})`, async t => {
+  const page = await open(t, [[96, 60], [2976, 65], [3072, 67]], 390);
+  await page.locator('[data-pace="free"]').tap();
+  await page.locator(`[data-view="${view}"]`).tap();
+  await loopTo(page, 8);
+  await jump(page, 8);
+  assert.equal(await bar(page), '8');
+  if (view === 'page') assert.equal(await page.locator('#score .measure-hit[data-bar="0"]').count(), 0);
+  const end = view === 'scroll' ? await scroll(page) : null;
+  await down(page, 65);
+  assert.equal(await count(page), '0 / 2', 'the last note is accepted');
+  assert.equal(await held(page, 65), 1);
+  assert.equal(await page.locator('#key-names').textContent(), 'C4', 'the keys cue the first note');
+  assert.equal(await bar(page), '1', 'the score moves to the first cue at the same time');
+  await page.locator('#score .marker[data-bar="0"]:not([hidden])').waitFor({ timeout: 1000 });
+  if (view === 'scroll') assert.ok(await scroll(page) < end, 'the note strip has returned to the start');
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 2', 'the first note counts without releasing the previous one');
+  await up(page, 60);
+  await up(page, 65);
+  await page.clock.fastForward(16000);
+  assert.equal(await bar(page), '8', 'the cursor still travels normally inside the next round');
+  await down(page, 65);
+  assert.equal(await bar(page), '1', 'a second round also wraps immediately');
+});
+
+test('Timed Wait observes the loop rests even while the last key is held', async t => {
+  const page = await open(t, [[96, 60], [672, 65], [768, 67]], 390);
+  await page.locator('[data-pace="timed"]').tap();
+  await loopTo(page, 2);
+  await jump(page, 1);
+  await page.clock.runFor(520);
+  await down(page, 60);
+  await up(page, 60);
+  await page.clock.runFor(3020);
+  assert.equal(await bar(page), '2');
+  await down(page, 65);
+  assert.equal(await count(page), '0 / 2', 'the last note was accepted');
+  assert.equal(await held(page, 65), 1);
+  assert.equal(await page.locator('#key-names').textContent(), 'C4', 'the next cue is already the first note');
+  await page.clock.runFor(350);
+  assert.equal(await bar(page), '2', 'the cursor still travels through the trailing rest');
+  await page.clock.runFor(800);
+  assert.equal(await bar(page), '1', 'the cursor wraps without any MIDI release');
+  assert.equal(await held(page, 65), 1);
+  await down(page, 60);
+  assert.equal(await count(page), '1 / 2', 'the first note counts while the last key is still held');
+  await up(page, 65);
+  assert.equal(await held(page, 65), 0);
+});
+
 test('switching Wait profiles preserves the remaining loop travel', async t => {
   const page = await open(t, [[96, 60], [288, 65], [384, 67]]);
   await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
   await page.locator('[data-pace="timed"]').click();
   await page.locator('#profile-save').click();
-  await page.getByRole('button', { name: 'Profil 1', exact: true }).click();
   await loopTo(page, 1);
   await down(page, 60);
   await up(page, 60);
@@ -816,6 +874,7 @@ test('switching Wait profiles preserves the remaining loop travel', async t => {
   await down(page, 65);
   await up(page, 65);
   await page.clock.runFor(100);
+  await page.getByRole('button', { name: 'Profil 1', exact: true }).click();
   await page.getByRole('button', { name: 'Profil 2', exact: true }).click();
   const tail = await scroll(page);
   await down(page, 60);

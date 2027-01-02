@@ -496,10 +496,9 @@
     const retry = [...pendingTakes].find(take => take.error && !take.paused)?.error;
     const paused = [...pendingTakes].find(take => take.paused)?.error;
     const failure = [journalBlocked, journalQuota || paused, retry && `Übungsdaten noch nicht gespeichert. ${retry} Die App versucht es erneut, solange diese Seite offen ist.`, journalLoss].filter(Boolean).join(' ');
-    for (const display of [journalStatus, $('practice-save-error')]) if (display) {
-      display.hidden = !failure;
-      display.textContent = failure;
-    }
+    // Keep retries and loss visible in the catalogue, never over the score.
+    journalStatus.hidden = !failure;
+    journalStatus.textContent = failure;
   }
 
   function stageTake(take, state, now) {

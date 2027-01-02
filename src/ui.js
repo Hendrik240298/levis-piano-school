@@ -683,6 +683,7 @@
       for (const [id, bar] of [['loop-from', loop.first], ['loop-to', loop.last]]) {
         $(id).max = score.bars.length;
         $(id).value = bar + 1;
+        text($(`${id}-touch`), bar + 1);
       }
     }
     text($('loop-message'), !picking ? (loop ? 'Der Bereich wird wiederholt.' : '')
@@ -711,13 +712,16 @@
     syncRange(); paint();
   }
   $('loop-pick').addEventListener('click', togglePick);
-  for (const [id, field] of [['loop-from', 'first'], ['loop-to', 'last']]) $(id).addEventListener('change', e => {
+  function setLoopBoundary(field, value) {
     if (!loop) return;
-    const n = Number(e.target.value);
-    const bar = e.target.value && Number.isFinite(n) ? Math.min(score.bars.length - 1, Math.max(0, Math.trunc(n) - 1)) : loop[field];
+    const n = Number(value);
+    const bar = value && Number.isFinite(n) ? Math.min(score.bars.length - 1, Math.max(0, Math.trunc(n) - 1)) : loop[field];
     if (field === 'first') setRange(bar, Math.max(bar, loop.last));
     else setRange(Math.min(bar, loop.first), bar);
-  });
+  }
+  for (const [id, field] of [['loop-from', 'first'], ['loop-to', 'last']]) {
+    $(id).addEventListener('change', e => setLoopBoundary(field, e.target.value));
+  }
 
   function openScore(name, next, resume, fromCatalogue = null) {
     stop();
@@ -798,7 +802,14 @@
     const wraps = result === 'done' && !!loop;
     if (wraps) { practice.position = 0; waitRound++; }
     if (result === 'advance' || wraps) {
-      followTarget(when);
+      if (wraps && pace === 'free') {
+        // A new Free repetition is playable now; show its first cue on both
+        // the score and keys. Timed Wait still travels through the loop rests.
+        cancelTravel();
+        atMs = score.clock.toMs(target().raw);
+        waitTime = atMs + waitRound * (span.end - span.start);
+        showBar(target().bar);
+      } else followTarget(when);
       feedback = 'waiting';
     } else if (result === 'done') {
       if (!travel) { feedback = 'done'; finished = true; }
@@ -963,13 +974,12 @@
     e.currentTarget.blur();
     committingBar = false;
   });
-  // On touch screens a real button avoids focusing a text field at the bottom
-  // edge, so the system keyboard cannot resize or pan the practice screen.
+  // Use one keypad for measure entry on touch without invoking the system keyboard.
   const barTouch = $('bar-touch'), barPicker = $('bar-picker'), barApply = $('bar-apply');
-  let barDraft = '';
+  let barDraft = '', barEntry;
   function setBarDraft(value) {
     barDraft = value;
-    text($('bar-draft'), value || `Takt ${barTouch.textContent} ${$('bar-total').textContent}`);
+    text($('bar-draft'), value || `Takt ${barEntry.current} ${$('bar-total').textContent}`);
     barApply.disabled = !value || Number(value) < 1 || Number(value) > score.bars.length;
   }
   function editBarDraft(key) {
@@ -985,12 +995,43 @@
     barPicker.style.setProperty('--bar-picker-width', `${Math.max(1, width - 16)}px`);
     barPicker.style.setProperty('--bar-picker-height', `${Math.max(1, height - 16)}px`);
   }
-  barTouch.addEventListener('click', () => {
+  function openBarPicker(current, title, action, apply) {
+    barEntry = { current, apply };
+    text($('bar-picker-title'), title);
+    text(barApply, action);
     setBarDraft('');
-    barTouch.focus({ preventScroll: true });
     fitBarPicker();
     barPicker.showModal();
-  });
+  }
+  function bindBarPicker(input, button, title, action, apply) {
+    button.addEventListener('click', () => {
+      button.focus({ preventScroll: true });
+      openBarPicker(button.textContent, title, action, apply);
+    });
+    // On hybrids the primary pointer can be a mouse even for a real tap.
+    // Catch that tap without making the editable field take focus first.
+    for (const target of [input, ...input.labels]) {
+      let pointerType;
+      target.addEventListener('pointerdown', e => {
+        pointerType = e.pointerType;
+        if (pointerType === 'touch') e.preventDefault();
+      });
+      target.addEventListener('click', e => {
+        const type = e.pointerType || (e.detail > 0 && pointerType);
+        pointerType = null;
+        if (type !== 'touch') return;
+        e.preventDefault();
+        const focused = document.activeElement;
+        if (focused?.matches('#loop-from, #loop-to, #bar-number')) focused.blur();
+        openBarPicker(input.value, title, action, apply);
+      });
+    }
+  }
+  bindBarPicker($('bar-number'), barTouch, 'Zu Takt springen', 'Springen', jumpToBar);
+  for (const [id, field] of [['loop-from', 'first'], ['loop-to', 'last']]) {
+    bindBarPicker($(id), $(`${id}-touch`), $(`${id}-label`).textContent,
+      'Übernehmen', value => setLoopBoundary(field, value));
+  }
   $('bar-pad').addEventListener('click', e => {
     const key = e.target.closest('[data-digit]')?.dataset.digit;
     if (key) editBarDraft(key);
@@ -1003,7 +1044,7 @@
   $('bar-cancel').addEventListener('click', () => barPicker.close());
   barApply.addEventListener('click', () => {
     barPicker.close();
-    jumpToBar(barDraft);
+    barEntry.apply(barDraft);
   });
   $('reset').addEventListener('click', () => { picking = null; syncRange(); seek(loop?.first ?? 0, true); });
   let swipe = null, suppressTapUntil = 0, scorePointerType;
@@ -1379,6 +1420,38 @@
       if (grip) openFingerPicker(null, grip);
       else if (digit) openFingerPicker(digit);
     });
+    // The moving score can replace the SVG between touch down and up. Retain
+    // the touched note and receive the release on the stable score container.
+    let fingerTap;
+    const tapMoved = e => Math.hypot(e.clientX - fingerTap.x, e.clientY - fingerTap.y) > 10;
+    elScore.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'touch' || !e.isPrimary || !record?.fingering || !fingeringDigits || panning) return;
+      const digit = e.target.closest('[data-note]');
+      const grip = (digit ?? e.target.closest('.fingering-stack-hit'))?.closest('[data-fingering-grip]');
+      const anchor = grip?.querySelector('.fingering-stack-hit') ?? digit;
+      if (!anchor) return;
+      fingerTap = { id: e.pointerId, x: e.clientX, y: e.clientY, digit, grip, anchor,
+        box: anchor.getBoundingClientRect(), request: fingeringRequest, hand, view };
+      elScore.setPointerCapture(e.pointerId);
+    });
+    window.addEventListener('pointermove', e => {
+      if (fingerTap?.id === e.pointerId && tapMoved(e)) fingerTap = null;
+    });
+    window.addEventListener('pointercancel', e => {
+      if (fingerTap?.id === e.pointerId) fingerTap = null;
+    });
+    window.addEventListener('pointerup', e => {
+      if (fingerTap?.id !== e.pointerId) return;
+      const moved = tapMoved(e);
+      const tap = fingerTap;
+      fingerTap = null;
+      if (moved || panning || performance.now() < suppressTapUntil || !practiceActive() || !fingeringDigits
+        || tap.request !== fingeringRequest || tap.hand !== hand || tap.view !== view) return;
+      // Suppress the compatibility click so a touch never also selects a bar.
+      suppressTapUntil = performance.now() + 450;
+      openFingerPicker(tap.grip ? null : tap.digit, tap.grip,
+        tap.anchor.isConnected ? tap.anchor : tap.box);
+    });
     elScore.addEventListener('keydown', e => {
       if (!['Enter', ' '].includes(e.key) || !record?.fingering || !fingeringDigits) return;
       const digit = e.target.closest('[data-note]');
@@ -1395,6 +1468,7 @@
       if (elScore.contains(returnFocus)) returnFocus.focus({ preventScroll: true });
     }, true);
     window.addEventListener('pointerdown', e => {
+      fingerTap = null;
       if (fingerPicker && !fingerPicker.node.contains(e.target)) closeFingerPicker();
     }, true);
     document.addEventListener('piano:midi-info', ({ detail }) => {
